@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "crm": {
+      "command": "<PROJECT_ROOT>\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "backend.mcp_server"],
+      "cwd": "<PROJECT_ROOT>",
+      "env": {
+        "CRM_USER_ID": "sales_a",
+        "CRM_API_BASE_URL": "http://192.168.3.10:8000",
+        "DEMO_AUTH_ENABLED": "true",
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

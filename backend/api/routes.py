@@ -1,0 +1,156 @@
+from typing import Annotated, Literal
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from backend.api.dependencies import ClientSource, CurrentUser, DbSession
+from backend.models import AuditLog, Customer, Department, FollowupLog, User
+from backend.core.clock import utc_now
+from backend.core.rbac import can_assign_customer, can_create_customer, can_view_amount, can_view_audit_logs
+from backend.schemas import (
+    CurrentUserRead, CustomerCreate, CustomerFilters, CustomerUpdate, FollowupCreate, UserRead,
+)
+from backend.schemas.customer import CustomerListQuery
+from backend.schemas.assignment import CustomerAssignment
+from backend.services import (
+    add_followup,
+    get_customer_detail,
+    get_dashboard_summary,
+    list_customers,
+    create_customer,
+    update_customer,
+)
+from backend.services.audit import list_audit_logs
+from backend.services.customer_admin import check_duplicates, update_assignment
+from backend.services.exports import audit_export_rows, csv_chunks, customer_export_rows
+
+
+router = APIRouter(prefix="/api")
+
+
+def csv_response(headers, rows, title):
+    filename = f"{title}_{utc_now():%Y%m%d_%H%M%S}.csv"
+    return StreamingResponse(csv_chunks(headers, rows), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
+
+
+@router.get("/health", tags=["健康检查"])
+def api_health(session: DbSession):
+    try:
+        session.execute(text("SELECT 1"))
+        counts = {name: session.scalar(select(func.count()).select_from(model))
+                  for name, model in (("users", User), ("customers", Customer), ("followups", FollowupLog), ("audit_logs", AuditLog))}
+        return {"status": "ok", "database": {"status": "connected"}, "counts": counts}
+    except SQLAlchemyError:
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": {"status": "unavailable"}})
+
+
+@router.get("/users", response_model=list[UserRead], tags=["演示身份"])
+def demo_users(request: Request, session: DbSession):
+    if not request.app.state.settings.demo_auth_enabled:
+        raise HTTPException(status_code=403, detail="演示身份切换器未开启")
+    return session.scalars(select(User).where(User.is_active.is_(True)).order_by(User.user_id)).all()
+
+
+@router.get("/departments", tags=["组织"])
+def departments(session: DbSession, actor: CurrentUser):
+    return [{"department_id": row.department_id, "name": row.name, "parent_id": row.parent_id}
+            for row in session.scalars(select(Department).order_by(Department.department_id))]
+
+
+@router.get("/me", response_model=CurrentUserRead, tags=["演示身份"])
+def current_user(actor: CurrentUser):
+    result = UserRead.model_validate(actor).model_dump()
+    result["permissions"] = {
+        "can_create_customer": can_create_customer(actor), "can_view_amount": can_view_amount(actor),
+        "can_view_audit_logs": can_view_audit_logs(actor),
+        "can_assign_customer": can_assign_customer(actor),
+    }
+    return result
+
+
+@router.get("/customers", tags=["客户"])
+def customers(
+    session: DbSession,
+    actor: CurrentUser,
+    filters: Annotated[CustomerListQuery, Query()],
+):
+    return list_customers(session, actor, filters, filters.offset, filters.limit)
+
+
+@router.post("/customers", status_code=201, tags=["客户"])
+def new_customer(payload: CustomerCreate, session: DbSession, actor: CurrentUser, source: ClientSource = "web"):
+    return create_customer(session, actor, payload, source=source)
+
+
+@router.get("/customers/check-duplicate", tags=["客户"])
+def duplicate_customers(session: DbSession, actor: CurrentUser,
+                        name: Annotated[str | None, Query(max_length=200)] = None,
+                        phone: Annotated[str | None, Query(max_length=200)] = None,
+                        exclude_id: Annotated[str | None, Query(max_length=36)] = None):
+    return check_duplicates(session, actor, name=name, phone=phone, exclude_id=exclude_id)
+
+
+@router.get("/customers/export", tags=["客户"])
+def export_customers(session: DbSession, actor: CurrentUser, filters: Annotated[CustomerListQuery, Query()]):
+    headers, rows = customer_export_rows(session, actor, filters)
+    return csv_response(headers, rows, "客户列表")
+
+
+@router.get("/customers/{customer_id}", tags=["客户"])
+def customer_detail(customer_id: str, session: DbSession, actor: CurrentUser):
+    return get_customer_detail(session, actor, customer_id)
+
+
+@router.patch("/customers/{customer_id}", tags=["客户"])
+def patch_customer(customer_id: str, payload: CustomerUpdate, session: DbSession, actor: CurrentUser, source: ClientSource = "web"):
+    return update_customer(session, actor, customer_id, payload, source=source)
+
+
+@router.patch("/customers/{customer_id}/assignment", tags=["客户"])
+def assign_customer(customer_id: str, payload: CustomerAssignment, session: DbSession, actor: CurrentUser,
+                    source: ClientSource = "web"):
+    return update_assignment(session, actor, customer_id, payload, source=source)
+
+
+@router.post("/customers/{customer_id}/followups", status_code=201, tags=["跟进"])
+def create_followup(
+    customer_id: str, payload: FollowupCreate, session: DbSession, actor: CurrentUser, source: ClientSource = "web"
+):
+    return add_followup(session, actor, customer_id, payload, source=source)
+
+
+@router.get("/dashboard/summary", tags=["看板"])
+def dashboard_summary(
+    session: DbSession,
+    actor: CurrentUser,
+    filters: Annotated[CustomerFilters, Query()],
+):
+    return get_dashboard_summary(session, actor, filters)
+
+
+@router.get("/audit-logs", tags=["审计"])
+def audit_logs(
+    session: DbSession,
+    actor: CurrentUser,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
+    source: Annotated[Literal["web", "ai_skill"] | None, Query()] = None,
+    action: Annotated[str | None, Query(max_length=50)] = None,
+    keyword: Annotated[str | None, Query(max_length=200)] = None,
+):
+    return list_audit_logs(session, actor, offset=offset, limit=limit, source=source, action=action, keyword=keyword)
+
+
+@router.get("/audit-logs/export", tags=["审计"])
+def export_audit_logs(session: DbSession, actor: CurrentUser,
+                      source: Annotated[Literal["web", "ai_skill"] | None, Query()] = None,
+                      action: Annotated[str | None, Query(max_length=50)] = None,
+                      keyword: Annotated[str | None, Query(max_length=200)] = None,
+                      offset: Annotated[int, Query(ge=0)] = 0,
+                      limit: Annotated[int, Query(ge=1, le=200)] = 20):
+    headers, rows = audit_export_rows(session, actor, source=source, action=action, keyword=keyword)
+    return csv_response(headers, rows, "审计日志")

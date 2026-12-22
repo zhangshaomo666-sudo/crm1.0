@@ -1,0 +1,38 @@
+async (page) => {
+  const check = (ok, message) => { if (!ok) throw new Error(message) }
+  const identity = page.getByRole('combobox', { name: '演示身份' })
+  await identity.selectOption('sales_a')
+  await page.getByRole('button', { name: '数据看板', exact: true }).click()
+  await page.locator('[data-testid="stage-funnel"] canvas').waitFor()
+  const performance = page.locator('[data-testid="owner-performance"]')
+  check(await performance.getAttribute('data-amount-visible') === 'true', 'Sales owner amount series available')
+  check((await performance.getAttribute('data-series')).includes('预计金额'), 'Sales amount series rendered')
+  await identity.selectOption('presales')
+  await page.locator('[data-testid="owner-performance"][data-identity="presales"] canvas').waitFor()
+  check(await performance.getAttribute('data-amount-visible') === 'false', 'Presales amount hidden')
+  check(!(await performance.getAttribute('data-series')).includes('金额'), 'Presales amount series removed')
+  check(await page.getByRole('button', { name: '审计日志', exact: true }).count() === 0, 'Presales audit navigation hidden')
+  await identity.selectOption('ceo')
+  await page.getByRole('button', { name: '审计日志', exact: true }).click()
+  await page.locator('.audit-table tbody tr').first().waitFor()
+  check(await page.locator('.audit-table tbody tr').count() >= 4, 'Audit rows available')
+  await page.getByRole('combobox', { name: '审计来源' }).selectOption('ai_skill')
+  await page.waitForFunction(() => {
+    const rows = [...document.querySelectorAll('.audit-table tbody tr')]
+    return rows.length > 0 && rows.every(row => row.querySelector('.source-ai'))
+  })
+  await identity.selectOption('sysadmin')
+  await page.locator('.audit-table tbody tr').first().waitFor()
+  check(await page.getByRole('heading', { name: '审计日志', exact: true }).count() === 1, 'Admin audit page accessible')
+  check(await page.locator('.kpi-grid').count() === 0, 'Admin does not request or render business dashboard')
+  await identity.selectOption('sales_a')
+  await page.locator('.customer-table tbody tr').first().waitFor()
+  check(await page.getByRole('button', { name: '审计日志', exact: true }).count() === 0, 'Audit removed after restricted identity switch')
+  check(await page.locator('.audit-table').count() === 0, 'Previous audit data cleared')
+  await page.getByRole('button', { name: '数据看板', exact: true }).click()
+  await page.locator('[data-testid="stage-funnel"] canvas').waitFor()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const dimensions = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: document.documentElement.scrollWidth }))
+  check(dimensions.content <= dimensions.viewport, 'Responsive charts have no page overflow')
+  return { charts: true, amountIsolation: true, auditRoleScope: true, sourceFilter: true, adminAudit: true, staleDataCleared: true, mobile: dimensions }
+}

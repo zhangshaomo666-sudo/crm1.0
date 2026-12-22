@@ -1,0 +1,19 @@
+"""Public model imports for services, seeds, and future MCP adapters."""
+
+from backend.models.entities import Customer, Department, FollowupLog, User, customer_collaborators
+from backend.models.audit import AuditLog
+from backend.models.enums import (
+    CustomerStage,
+    CustomerType,
+    FollowupMethod,
+    FollowupResult,
+    Priority,
+    Role,
+    SourceChannel,
+)
+
+__all__ = [
+    "Customer", "Department", "FollowupLog", "User", "customer_collaborators",
+    "CustomerStage", "CustomerType", "FollowupMethod", "FollowupResult", "Priority",
+    "Role", "SourceChannel", "AuditLog",
+]
