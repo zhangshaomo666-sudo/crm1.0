@@ -257,30 +257,41 @@ function confirmDuplicate() {
 </template>
 
 <style scoped>
-.customer-form { color: #282334; }
+.customer-form { color: var(--text); font-variant-numeric: tabular-nums; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-.form-section-label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; margin: 0 0 17px; }
-.form-section-label > span { height: 14px; width: 3px; border-radius: 3px; background: #7e22ce; }
-.second-section { margin-top: 25px; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px 18px; }
+.form-section-label { display: flex; align-items: center; font-size: 14px; font-weight: 600; margin: 0 0 12px; color: var(--text); }
+.form-section-label > span { display: none; }
+.second-section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
 .span-2 { grid-column: 1 / -1; }
-.field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.field label { font-size: 14px; font-weight: 550; line-height: 1.5; color: #50475c; }
-.required { color: #b42343; margin-left: 2px; }
-.unit { color: #958b9f; font-size: 12px; font-weight: 400; margin-left: 4px; }
-.field input, .field select, .field textarea { box-sizing: border-box; width: 100%; min-height: 42px; font: inherit; font-size: 14px; line-height: 1.55; border: 1px solid #e5dfeb; background: white; border-radius: 8px; padding: 10px 12px; color: #2b2635; outline: none; transition: border-color .15s, box-shadow .15s; }
-.field input::placeholder, .field textarea::placeholder { color: #a19aa9; }
-.field textarea { resize: vertical; min-height: 75px; }
-.field input:focus, .field select:focus, .field textarea:focus { border-color: #a873d2; box-shadow: 0 0 0 3px #f3e9fc; }
-.field .readonly-input { background: #f8f7fa; color: #817789; }
-.support-fields { margin-top: 24px; padding: 15px; border: 1px solid #eae4f0; border-radius: 10px; background: #fbfafc; }
-.support-fields.active { background: #fbf8ff; border-color: #ddc5ef; }
-.support-toggle { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 550; color: #665276; cursor: pointer; }
-.support-toggle input { width: 16px; height: 16px; accent-color: #7e22ce; margin: 0 1px 0 0; }
-.support-details { margin-top: 16px; }
-.form-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 25px; padding-top: 20px; border-top: 1px solid #eee9f3; }
-.form-actions .btn { min-height: 42px; }
-.form-alert { display: flex; align-items: flex-start; gap: 7px; padding: 11px 13px; background: #fff4f4; color: #b42343; font-size: 14px; line-height: 1.6; border-radius: 8px; margin: 16px 0 0; }
-.duplicate-progress{font-size:12px;color:#9d88aa;margin:14px 0 0}.duplicate-warning{background:#fff9eb;border:1px solid #edd5a4;border-radius:10px;padding:15px;margin-top:18px;font-size:14px;color:#8a621a;line-height:1.7}.duplicate-title{display:flex;align-items:center;gap:8px}.duplicate-title strong{font-weight:600}.duplicate-warning p{margin:10px 0 0}.duplicate-list{margin:10px 0 0;padding:0;list-style:none}.duplicate-list li{padding:8px 0;border-top:1px solid #f0e1c4;display:flex;flex-direction:column;gap:2px}.duplicate-list small{font-size:12px;color:#a27b36}.duplicate-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:13px}.btn-warning{background:#b07d20;color:white}.btn-warning:hover:not(:disabled){background:#936518}
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field label { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--text-body); }
+.required { color: var(--danger); margin-left: 2px; }
+.unit { color: var(--text-muted); font-size: 12px; font-weight: 400; margin-left: 4px; }
+.field input, .field select, .field textarea { box-sizing: border-box; width: 100%; min-height: 34px; font: inherit; font-size: 14px; line-height: 22px; border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 5px 9px; color: var(--text-body); outline: none; transition: border-color .15s; font-variant-numeric: tabular-nums; }
+.field input::placeholder, .field textarea::placeholder { color: var(--text-faint); }
+.field textarea { resize: vertical; min-height: 66px; }
+.field input:focus, .field select:focus, .field textarea:focus { border-color: var(--brand); outline: 2px solid var(--brand-subtle); outline-offset: 0; }
+.field .readonly-input { background: var(--surface-subtle); color: var(--text-muted); }
+.support-fields { margin-top: 16px; padding: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-subtle); }
+.support-fields.active { background: var(--surface-subtle); border-color: var(--border-strong); }
+.support-toggle { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--text-body); cursor: pointer; }
+.support-toggle input { width: 15px; height: 15px; accent-color: var(--brand); margin: 0; }
+.support-toggle > svg { color: var(--text-muted); }
+.support-details { margin-top: 12px; }
+.form-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.form-actions .btn { min-height: 34px; }
+.form-alert { display: flex; align-items: flex-start; gap: 7px; padding: 10px 12px; background: var(--surface-subtle); color: var(--danger); border: 1px solid var(--border); font-size: 14px; line-height: 1.6; border-radius: 6px; margin: 12px 0 0; }
+.duplicate-progress { font-size: 12px; color: var(--text-muted); margin: 12px 0 0; }
+.duplicate-warning { background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 6px; padding: 12px; margin-top: 16px; font-size: 14px; color: var(--warning); line-height: 1.6; }
+.duplicate-title { display: flex; align-items: center; gap: 8px; }
+.duplicate-title strong { font-weight: 600; }
+.duplicate-warning p { margin: 8px 0 0; }
+.duplicate-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.duplicate-list li { padding: 8px 0; border-top: 1px solid #FDE68A; display: flex; flex-direction: column; gap: 2px; }
+.duplicate-list small { font-size: 12px; }
+.duplicate-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.btn-warning { background: var(--surface); color: var(--warning); border: 1px solid var(--warning); }
+.btn-warning:hover:not(:disabled) { background: #FEF3C7; }
 @media (max-width: 540px) { .form-grid { grid-template-columns: 1fr; } .span-2 { grid-column: 1; } }
 </style>

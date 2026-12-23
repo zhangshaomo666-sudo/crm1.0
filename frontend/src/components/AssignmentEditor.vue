@@ -48,5 +48,21 @@ function submit() {
 </template>
 
 <style scoped>
-.assignment-section{padding:24px 0;border-bottom:1px solid #eee8f4}.assignment-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;gap:12px}.assignment-heading h3{font-size:16px;font-weight:650}.assignment-toggle{font-size:14px;min-height:32px;padding:6px 9px;background:transparent;color:#7e22ce}.assignment-read{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:0}.assignment-read dt{font-size:12px;color:#9c90a5;margin-bottom:7px}.assignment-read dd{font-size:14px;line-height:1.7;margin:0;color:#4e4359}.assignment-form fieldset{padding:0;border:0;display:grid;gap:16px;margin:0}.assignment-label{font-size:14px;color:#897994}.collaborator-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;border:1px solid #e7ddec;border-radius:8px;padding:13px}.collaborator-options label{display:flex;align-items:center;gap:8px;font-size:14px;color:#655272}.collaborator-options input{width:16px;height:16px;accent-color:#7e22ce}.assignment-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+.assignment-section { padding: 16px 0; border-bottom: 1px solid var(--border); }
+.assignment-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 12px; }
+.assignment-heading h3 { font-size: 14px; font-weight: 600; color: var(--text); }
+.assignment-toggle { font-size: 14px; min-height: 32px; padding: 5px 9px; background: var(--surface); color: var(--text-body); border: 1px solid var(--border); }
+.assignment-toggle:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+.assignment-read { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin: 0; }
+.assignment-read > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); min-width: 0; }
+.assignment-read dt { font-size: 12px; line-height: 22px; color: var(--text-muted); }
+.assignment-read dd { font-size: 14px; line-height: 22px; margin: 0; color: var(--text-body); overflow-wrap: anywhere; }
+.assignment-form fieldset { padding: 0; border: 0; display: grid; gap: 12px; margin: 0; min-width: 0; }
+.assignment-form .field { gap: 5px; }
+.assignment-label { font-size: 14px; color: var(--text-body); font-weight: 500; }
+.collaborator-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
+.collaborator-options label { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-body); }
+.collaborator-options input { width: 15px; height: 15px; accent-color: var(--brand); flex-shrink: 0; margin: 0; }
+.assignment-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+@media (max-width: 540px) { .assignment-read { gap: 12px; } .assignment-read > div { grid-template-columns: 1fr; gap: 2px; } }
 </style>

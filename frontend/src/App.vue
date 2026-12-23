@@ -55,7 +55,6 @@ const hasCriteria = computed(() => Object.values(filters.value).some(value => va
 const hasFilters = computed(() => hasCriteria.value || Boolean(keyword.value) || offset.value !== 0 || pageSize.value !== 20)
 const page = computed(() => Math.floor(offset.value / pageSize.value) + 1)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
-const today = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
 const activeTitle = computed(() => ({ customers: '客户列表', pipeline: '数据看板', audit: '审计日志' })[activeView.value])
 const auditRoles = ['decision_maker', 'company_leader', 'system_admin']
 const selectedRole = computed(() => users.value.find(user => user.user_id === userId.value)?.role)
@@ -231,47 +230,72 @@ onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportCo
 <template>
   <div class="app-shell">
     <aside class="sidebar" :class="{ 'mobile-open': mobileNav }">
-      <div class="brand"><span class="brand-mark"><i></i><i></i><i></i></span><span>TsingWin</span></div>
-      <div class="nav-label">企业管理</div>
+      <div class="brand"><Icon name="layout" :size="20"/><span>客户管理</span></div>
       <nav aria-label="主导航">
-        <button :class="['nav-item', { active: activeView === 'customers' }]" @click="switchView('customers')"><Icon name="contact"/><span>客户列表</span><span class="nav-dot"/></button>
-        <button :class="['nav-item', { active: activeView === 'pipeline' }]" @click="switchView('pipeline')"><Icon name="chart"/><span>数据看板</span></button>
-        <button v-if="canAudit" :class="['nav-item', { active: activeView === 'audit' }]" @click="switchView('audit')"><Icon name="file"/><span>审计日志</span></button>
+        <button :class="['nav-item', { active: activeView === 'customers' }]" :aria-current="activeView === 'customers' ? 'page' : undefined" @click="switchView('customers')"><Icon name="contact" :size="18"/><span>客户列表</span></button>
+        <button :class="['nav-item', { active: activeView === 'pipeline' }]" :aria-current="activeView === 'pipeline' ? 'page' : undefined" @click="switchView('pipeline')"><Icon name="chart" :size="18"/><span>数据看板</span></button>
+        <button v-if="canAudit" :class="['nav-item', { active: activeView === 'audit' }]" :aria-current="activeView === 'audit' ? 'page' : undefined" @click="switchView('audit')"><Icon name="file" :size="18"/><span>审计日志</span></button>
       </nav>
     </aside>
     <div v-if="mobileNav" class="nav-backdrop" @click="mobileNav = false"/>
     <div class="workspace">
       <header class="topbar">
-        <div class="topbar-title"><button class="icon-button mobile-menu" aria-label="打开导航" @click="mobileNav = !mobileNav"><Icon name="menu"/></button><span class="breadcrumb">企业管理</span><span class="breadcrumb-divider">/</span><strong>{{ activeTitle }}</strong></div>
-        <div class="topbar-actions"><span class="header-date">{{ today }}</span><span class="header-divider"></span><div class="identity-avatar" aria-hidden="true">{{ actor?.name?.slice(0, 1) || '人' }}</div><label class="identity-picker"><select v-model="userId" aria-label="账号" :disabled="saving || !users.length"><option v-for="user in users" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }} · {{ user.job_title }}</option></select><Icon name="chevron-down" :size="15"/></label></div>
+        <div class="topbar-title"><button class="icon-button mobile-menu" aria-label="打开导航" @click="mobileNav = !mobileNav"><Icon name="menu" :size="18"/></button><h1>{{ activeTitle }}</h1></div>
+        <div class="topbar-actions"><div class="identity-avatar" aria-hidden="true">{{ actor?.name?.slice(0, 1) || '人' }}</div><label class="identity-picker"><select v-model="userId" aria-label="账号" :disabled="saving || !users.length"><option v-for="user in users" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }} · {{ user.job_title }}</option></select><Icon name="chevron-down" :size="14"/></label></div>
       </header>
       <main class="main-content">
-        <section class="page-heading"><div><h1>{{ activeTitle }}<span class="heading-count" v-if="summary && activeView !== 'audit'">{{ summary.total_customers }}</span></h1></div><button v-if="activeView !== 'audit'" class="btn btn-primary" :disabled="!canCreate || loading" :title="canCreate ? '新建客户档案' : '无新建权限'" @click="showCreate = true; formError = ''"><Icon name="plus" :size="18"/>新建客户</button></section>
-
         <template v-if="activeView !== 'audit'">
-        <section class="filter-panel" aria-label="客户筛选">
-          <div class="filter-top"><div class="category-tabs" role="tablist" aria-label="客户分类"><button v-for="tab in [{ value: '', label: '全部客户' }, { value: '代理', label: '代理' }, { value: '项目', label: '项目' }, { value: 'C端', label: 'C端' }]" :key="tab.value" role="tab" :aria-selected="category === tab.value" :class="{ selected: category === tab.value }" @click="category = tab.value">{{ tab.label }}</button></div></div>
-          <div class="filter-row"><label class="search-field"><Icon name="search" :size="18"/><input v-model="keyword" aria-label="搜索客户" placeholder="搜索客户名称、联系人"/><button v-if="keyword" class="clear-search" aria-label="清空搜索" @click="keyword = ''"><Icon name="x" :size="14"/></button></label><div class="select-wrap"><select v-model="stage" aria-label="筛选阶段"><option value="">所有阶段</option><option v-for="value in STAGES" :key="value">{{ value }}</option></select><Icon name="chevron-down" :size="14"/></div><div class="select-wrap priority-select"><select v-model="priority" aria-label="筛选优先级"><option value="">所有优先级</option><option v-for="value in PRIORITIES" :key="value" :value="value">{{ value }}优先级</option></select><Icon name="chevron-down" :size="14"/></div><div class="filter-divider"/><button :class="['toggle-filter', { selected: overdue }]" :aria-pressed="overdue" @click="overdue = !overdue"><Icon name="clock" :size="16"/>仅看逾期</button><button :class="['toggle-filter', { selected: support }]" :aria-pressed="support" @click="support = !support"><Icon name="support" :size="16"/>仅看需支持</button><button :class="['btn', 'reset-button', { active: hasFilters }]" :disabled="!hasFilters" @click="resetFilters">重置筛选</button></div>
-        </section>
+          <section class="kpi-grid" aria-label="客户概览" :aria-busy="loading">
+            <article class="kpi-card"><div class="kpi-label">客户总数</div><div class="kpi-number">{{ loading ? '—' : summary?.total_customers ?? '—' }}<span>位</span></div></article>
+            <article class="kpi-card"><div class="kpi-label">逾期未跟进</div><div class="kpi-number" :class="{ danger: summary?.overdue_count > 0 }">{{ loading ? '—' : summary?.overdue_count ?? '—' }}<span>位</span></div></article>
+            <article class="kpi-card"><div class="kpi-label">需技术支持</div><div class="kpi-number">{{ loading ? '—' : summary?.need_support_count ?? '—' }}<span>位</span></div></article>
+            <article class="kpi-card amount-card"><div class="kpi-label">预计成交总额</div><div v-if="!loading && summary && !amountVisible" class="kpi-restricted">权限受限</div><div v-else class="kpi-number">{{ loading ? '—' : formatAmount(summary?.estimated_amount_total) }}<span>万元</span></div></article>
+          </section>
 
-        <section class="kpi-grid" aria-label="客户概览" :aria-busy="loading">
-          <article class="kpi-card"><div class="kpi-label">客户总数<span class="kpi-icon purple"><Icon name="users" :size="19"/></span></div><div class="kpi-number">{{ loading ? '—' : summary?.total_customers ?? '—' }}<span>位</span></div></article>
-          <article class="kpi-card"><div class="kpi-label">逾期未跟进<span class="kpi-icon red"><Icon name="clock" :size="19"/></span></div><div class="kpi-number danger">{{ loading ? '—' : summary?.overdue_count ?? '—' }}<span>位</span></div></article>
-          <article class="kpi-card"><div class="kpi-label">需技术支持<span class="kpi-icon amber"><Icon name="support" :size="19"/></span></div><div class="kpi-number">{{ loading ? '—' : summary?.need_support_count ?? '—' }}<span>位</span></div></article>
-          <article class="kpi-card amount-card"><div class="kpi-label">预计成交总额<span class="kpi-icon purple"><Icon name="wallet" :size="19"/></span></div><div v-if="!loading && summary && !amountVisible" class="kpi-restricted"><Icon name="lock" :size="21"/>权限受限</div><div v-else class="kpi-number">{{ loading ? '—' : formatAmount(summary?.estimated_amount_total) }}<span>万元</span></div></article>
-        </section>
-
-        <section class="data-panel" v-if="activeView === 'customers'">
-          <div class="panel-heading"><div class="panel-title"><span class="title-marker"></span><h2>客户档案</h2><span class="record-count">{{ total }} 位客户</span></div><div class="panel-actions"><button class="btn btn-secondary" :disabled="loading || exporting || !actor || actor.role === 'system_admin'" @click="exportCustomers"><Icon :name="exporting ? 'refresh' : 'file'" :size="16"/>{{ exporting ? '导出中…' : '导出 CSV' }}</button><button class="icon-button refresh-button" aria-label="刷新数据" title="刷新数据" :disabled="loading" @click="refresh()"><Icon name="refresh" :size="17" :class="{ spinning: loading }"/></button></div></div>
-          <p v-if="exportError" class="export-error" role="alert">{{ exportError }}</p>
-          <div v-if="loadError" class="error-state" role="alert"><span class="empty-icon"><Icon name="shield" :size="32"/></span><h3>{{ actor?.role === 'system_admin' ? '无业务数据访问权限' : '数据加载失败' }}</h3><p>{{ loadError }}</p><button class="btn btn-secondary" @click="refresh()">重新加载</button></div>
-          <template v-else>
-            <div class="table-scroll" :class="{ 'table-loading': loading }"><table class="customer-table"><thead><tr><th class="name-column">客户名称</th><th>类型</th><th>阶段</th><th>优先级</th><th>负责人</th><th>最近跟进时间</th><th>下次跟进</th><th class="amount-column">预计金额 <small>万元</small></th><th>支持</th><th class="arrow-column"></th></tr></thead><tbody><tr v-for="customer in items" :key="customer.customer_id" tabindex="0" :aria-label="'查看 ' + customer.customer_name" @click="openDetail(customer.customer_id)" @keydown.enter="openDetail(customer.customer_id)"><td><div class="customer-name-cell"><span :class="['customer-avatar', 'avatar-' + (customer.customer_type === '代理' ? 'agent' : customer.customer_type === '项目' ? 'project' : 'consumer')]"><Icon :name="customer.customer_type === '代理' ? 'building' : customer.customer_type === '项目' ? 'briefcase' : 'user'" :size="19"/></span><div><span class="customer-name">{{ customer.customer_name }}</span><span class="customer-contact">{{ customer.contact_name }}</span></div></div></td><td><span :class="['badge', 'type-' + (customer.customer_type === '代理' ? 'agent' : customer.customer_type === '项目' ? 'project' : 'consumer')]">{{ customer.customer_type }}</span></td><td><span :class="['stage-label', { 'stage-won': customer.stage === '成交' }]">{{ customer.stage }}</span></td><td><span :class="['priority-tag', { high: customer.priority === '高', medium: customer.priority === '中' }]"><i/>{{ customer.priority }}</span></td><td class="owner-cell">{{ userName(users, customer.owner_id) }}</td><td class="date-cell">{{ formatDateTime(customer.last_followup_at) }}</td><td><div :class="['next-date', { danger: customer.overdue_days > 0 }]">{{ formatDate(customer.next_followup_at) }}<span v-if="customer.overdue_days > 0" class="overdue-label">逾期 {{ customer.overdue_days }} 天</span></div></td><td class="amount-cell">{{ formatAmount(customer.estimated_amount) }}</td><td><span v-if="customer.need_support" class="support-tag"><Icon name="support" :size="13"/>需支持</span><span v-else class="neutral-dash">—</span></td><td class="arrow-column"><Icon name="chevron-right" :size="16"/></td></tr></tbody></table><div v-if="loading && !items.length" class="panel-loading"><span class="loading-spinner"></span>正在加载客户…</div><div v-else-if="!items.length" class="empty-state"><div class="empty-icon"><Icon name="search" :size="32"/></div><h3>暂无符合条件的客户</h3><button v-if="hasFilters" class="btn btn-secondary" @click="resetFilters">清空筛选</button><button v-else-if="canCreate" class="btn btn-secondary" @click="showCreate = true">新建客户</button></div></div>
-            <footer class="table-footer"><span>共 <strong>{{ total }}</strong> 位客户</span><div class="pagination"><label>每页 <select v-model.number="pageSize" aria-label="每页数量"><option :value="20">20 条</option><option :value="50">50 条</option><option :value="100">100 条</option></select></label><button class="page-arrow" aria-label="上一页" :disabled="offset === 0 || loading" @click="offset = Math.max(0, offset - pageSize)"><Icon name="chevron-left" :size="16"/></button><span class="page-current">{{ page }}</span><span class="page-total">/ {{ pages }}</span><button class="page-arrow" aria-label="下一页" :disabled="offset + pageSize >= total || loading" @click="offset += pageSize"><Icon name="chevron-right" :size="16"/></button></div></footer>
-          </template>
-        </section>
-        <div v-if="activeView === 'pipeline' && loadError" class="data-panel error-state" role="alert"><Icon name="shield" :size="32"/><h3>数据加载失败</h3><p>{{ loadError }}</p><button class="btn btn-secondary" @click="refresh()">重新加载</button></div>
-        <DashboardCharts v-else-if="activeView === 'pipeline'" :key="userId" :summary="summary" :loading="loading" :identity="userId"/>
+          <section class="customer-workspace">
+            <section class="filter-panel" aria-label="客户筛选">
+              <div class="filter-top">
+                <div class="category-tabs" role="tablist" aria-label="客户分类"><button v-for="tab in [{ value: '', label: '全部客户' }, { value: '代理', label: '代理' }, { value: '项目', label: '项目' }, { value: 'C端', label: 'C端' }]" :key="tab.value" role="tab" :aria-selected="category === tab.value" :class="{ selected: category === tab.value }" @click="category = tab.value">{{ tab.label }}</button></div>
+                <span class="record-count">{{ total }} 位客户</span>
+              </div>
+              <div class="toolbar-scroll"><div class="filter-row">
+                <label class="search-field"><Icon name="search" :size="16"/><input v-model="keyword" aria-label="搜索客户" placeholder="搜索客户、联系人"/><button v-if="keyword" class="clear-search" aria-label="清空搜索" @click="keyword = ''"><Icon name="x" :size="14"/></button></label>
+                <div class="select-wrap"><select v-model="stage" aria-label="筛选阶段"><option value="">所有阶段</option><option v-for="value in STAGES" :key="value">{{ value }}</option></select><Icon name="chevron-down" :size="14"/></div>
+                <div class="select-wrap priority-select"><select v-model="priority" aria-label="筛选优先级"><option value="">所有优先级</option><option v-for="value in PRIORITIES" :key="value" :value="value">{{ value }}优先级</option></select><Icon name="chevron-down" :size="14"/></div>
+                <button :class="['toggle-filter', { selected: overdue }]" :aria-pressed="overdue" @click="overdue = !overdue">仅看逾期</button>
+                <button :class="['toggle-filter', { selected: support }]" :aria-pressed="support" @click="support = !support">仅看需支持</button>
+                <button :class="['btn', 'reset-button', { active: hasFilters }]" :disabled="!hasFilters" @click="resetFilters">重置筛选</button>
+                <div class="toolbar-actions">
+                  <button v-if="activeView === 'customers'" class="btn btn-secondary" :disabled="loading || exporting || !actor || actor.role === 'system_admin'" @click="exportCustomers"><Icon :name="exporting ? 'refresh' : 'file'" :size="14" :class="{ spinning: exporting }"/>{{ exporting ? '导出中…' : '导出 CSV' }}</button>
+                  <button class="btn btn-primary" :disabled="!canCreate || loading" :title="canCreate ? '新建客户档案' : '无新建权限'" @click="showCreate = true; formError = ''"><Icon name="plus" :size="16"/>新建客户</button>
+                  <button class="icon-button refresh-button" aria-label="刷新数据" title="刷新数据" :disabled="loading" @click="refresh()"><Icon name="refresh" :size="16" :class="{ spinning: loading }"/></button>
+                </div>
+              </div></div>
+            </section>
+            <p v-if="exportError" class="export-error" role="alert">{{ exportError }}</p>
+            <section class="data-panel" v-if="activeView === 'customers'" aria-label="客户档案">
+              <div v-if="loadError" class="error-state" role="alert"><Icon name="shield" :size="24"/><h3>{{ actor?.role === 'system_admin' ? '无业务数据访问权限' : '数据加载失败' }}</h3><p>{{ loadError }}</p><button class="btn btn-secondary" @click="refresh()">重新加载</button></div>
+              <template v-else>
+                <div class="table-scroll" :class="{ 'table-loading': loading }"><table class="customer-table"><thead><tr><th class="name-column">客户名称</th><th>类型</th><th>阶段</th><th>优先级</th><th>负责人</th><th class="date-column">最近跟进时间</th><th class="date-column">下次跟进</th><th class="amount-column">预计金额 <small>万元</small></th><th>支持</th><th class="arrow-column"></th></tr></thead><tbody>
+                  <tr v-for="customer in items" :key="customer.customer_id" tabindex="0" :aria-label="'查看 ' + customer.customer_name" @click="openDetail(customer.customer_id)" @keydown.enter="openDetail(customer.customer_id)">
+                    <td><div class="customer-name-cell"><span class="customer-name">{{ customer.customer_name }}</span><span class="customer-contact">{{ customer.contact_name }}</span></div></td>
+                    <td><span class="badge type-label">{{ customer.customer_type }}</span></td>
+                    <td><span :class="['stage-label', { 'stage-won': customer.stage === '成交' }]"><i class="status-dot"/>{{ customer.stage }}</span></td>
+                    <td><span :class="['priority-tag', { high: customer.priority === '高' }]"><i/>{{ customer.priority }}</span></td>
+                    <td class="owner-cell">{{ userName(users, customer.owner_id) }}</td>
+                    <td class="date-cell">{{ formatDateTime(customer.last_followup_at) }}</td>
+                    <td class="date-cell"><div :class="['next-date', { danger: customer.overdue_days > 0 }]">{{ formatDate(customer.next_followup_at) }}<span v-if="customer.overdue_days > 0" class="overdue-label">逾期 {{ customer.overdue_days }} 天</span></div></td>
+                    <td class="amount-cell">{{ formatAmount(customer.estimated_amount) }}</td>
+                    <td><span v-if="customer.need_support" class="support-tag"><Icon name="support" :size="13"/>需支持</span><span v-else class="neutral-dash">—</span></td>
+                    <td class="arrow-column"><Icon name="chevron-right" :size="14"/></td>
+                  </tr>
+                </tbody></table><div v-if="loading && !items.length" class="panel-loading"><span class="loading-spinner"></span>正在加载客户…</div><div v-else-if="!items.length" class="empty-state"><Icon name="search" :size="24"/><h3>暂无符合条件的客户</h3><button v-if="hasFilters" class="btn btn-secondary" @click="resetFilters">清空筛选</button></div></div>
+                <footer class="table-footer"><span>共 <strong>{{ total }}</strong> 位客户</span><div class="pagination"><label>每页 <select v-model.number="pageSize" aria-label="每页数量"><option :value="20">20 条</option><option :value="50">50 条</option><option :value="100">100 条</option></select></label><button class="page-arrow" aria-label="上一页" :disabled="offset === 0 || loading" @click="offset = Math.max(0, offset - pageSize)"><Icon name="chevron-left" :size="16"/></button><span class="page-current">{{ page }}</span><span class="page-total">/ {{ pages }}</span><button class="page-arrow" aria-label="下一页" :disabled="offset + pageSize >= total || loading" @click="offset += pageSize"><Icon name="chevron-right" :size="16"/></button></div></footer>
+              </template>
+            </section>
+          </section>
+          <div v-if="activeView === 'pipeline' && loadError" class="data-panel error-state" role="alert"><Icon name="shield" :size="24"/><h3>数据加载失败</h3><p>{{ loadError }}</p><button class="btn btn-secondary" @click="refresh()">重新加载</button></div>
+          <DashboardCharts v-else-if="activeView === 'pipeline'" :key="userId" :summary="summary" :loading="loading" :identity="userId"/>
         </template>
         <AuditLog v-if="activeView === 'audit' && canAudit && actor?.user_id === userId" :key="userId" :api="api" :identity="userId"/>
         <div v-else-if="activeView === 'audit' && loading" class="data-panel panel-loading"><span class="loading-spinner"></span>正在加载…</div>
@@ -279,7 +303,7 @@ onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportCo
       </main>
     </div>
     <CustomerDrawer v-if="selectedId" :key="userId + selectedId" :customer="detail" :users="users" :departments="departments" :api="api" :actor="actor" :loading="detailLoading" :saving="saving" :error="formError" @close="closeDetail" @save-followup="addFollowup" @save-customer="saveDetail" @save-assignment="saveAssignment"/>
-    <div v-if="showCreate" class="modal-mask" @click.self="!saving && (showCreate = false)"><section ref="createDialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="create-title" tabindex="-1"><header class="modal-header"><div><h2 id="create-title">新建客户</h2></div><button class="icon-button" aria-label="关闭新建客户" :disabled="saving" @click="showCreate = false"><Icon name="x"/></button></header><CustomerForm mode="create" :initial="null" :actor="actor" :users="users" :departments="departments" :api="api" :saving="saving" :error="formError" @submit="createCustomer" @cancel="showCreate = false"/></section></div>
-    <Transition name="toast"><div v-if="toast" class="toast-message" role="status"><span><Icon name="check" :size="16"/></span>{{ toast }}</div></Transition>
+    <div v-if="showCreate" class="modal-mask" @click.self="!saving && (showCreate = false)"><section ref="createDialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="create-title" tabindex="-1"><header class="modal-header"><h2 id="create-title">新建客户</h2><button class="icon-button" aria-label="关闭新建客户" :disabled="saving" @click="showCreate = false"><Icon name="x" :size="18"/></button></header><CustomerForm mode="create" :initial="null" :actor="actor" :users="users" :departments="departments" :api="api" :saving="saving" :error="formError" @submit="createCustomer" @cancel="showCreate = false"/></section></div>
+    <Transition name="toast"><div v-if="toast" class="toast-message" role="status"><Icon name="check" :size="16"/>{{ toast }}</div></Transition>
   </div>
 </template>
