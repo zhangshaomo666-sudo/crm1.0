@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { STAGES, PRIORITIES, TYPES, CHANNELS } from '../lib/format.js'
+import { STAGES, PRIORITIES, TYPES, CHANNELS, displayName } from '../lib/format.js'
 import Icon from './Icon.vue'
 
 const props = defineProps({
@@ -39,7 +39,7 @@ const owners = computed(() => props.users.filter(user => user.is_active !== fals
   && (user.user_id === props.actor?.user_id || ['salesperson', 'department_manager'].includes(user.role))
   && (props.actor?.role !== 'department_manager' || departmentIds.value.has(user.department_id))))
 const supportUsers = computed(() => props.users.filter(user => user.is_active !== false && user.role === 'presales_support'))
-const ownerName = computed(() => props.users.find(user => user.user_id === form.owner_id)?.name || props.actor?.name || '--')
+const ownerName = computed(() => displayName(props.users.find(user => user.user_id === form.owner_id)?.name || props.actor?.name) || '--')
 
 function resetForm() {
   const record = props.initial || {}
@@ -186,7 +186,7 @@ function confirmDuplicate() {
         <div class="field">
           <label :for="`${prefix}-owner`">负责人</label>
           <select v-if="chooseOwner" :id="`${prefix}-owner`" v-model="form.owner_id" required>
-            <option v-for="user in owners" :key="user.user_id" :value="user.user_id">{{ user.name }}</option>
+            <option v-for="user in owners" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }}</option>
           </select>
           <input v-else :id="`${prefix}-owner`" :value="ownerName" readonly aria-readonly="true" class="readonly-input" />
         </div>
@@ -231,7 +231,7 @@ function confirmDuplicate() {
             <label :for="`${prefix}-assignee`">支持人员 <span class="required">*</span></label>
             <select :id="`${prefix}-assignee`" v-model="form.support_assignee_id" required>
               <option value="" disabled>选择支持人员</option>
-              <option v-for="user in supportUsers" :key="user.user_id" :value="user.user_id">{{ user.name }}</option>
+              <option v-for="user in supportUsers" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }}</option>
             </select>
           </div>
           <div class="field span-2">
@@ -244,7 +244,7 @@ function confirmDuplicate() {
     <p v-if="checking && !hasDuplicate" class="duplicate-progress" role="status">正在检查重复客户…</p>
     <section v-if="hasDuplicate" class="duplicate-warning" role="alert" aria-label="重复客户提醒">
       <div class="duplicate-title"><Icon name="alert" :size="18"/><strong>检测到疑似重复客户</strong></div>
-      <ul v-if="duplicate.items?.length" class="duplicate-list"><li v-for="item in duplicate.items" :key="item.id"><strong>{{ item.name }}</strong><span>{{ item.phone || '--' }} · {{ item.owner_name }} · {{ item.stage }}</span><small>{{ item.match_fields?.map(field => ({name: '名称重复', phone: '电话重复', customer_name: '名称重复', contact_info: '电话重复'}[field] || field)).join(' / ') }}</small></li></ul>
+      <ul v-if="duplicate.items?.length" class="duplicate-list"><li v-for="item in duplicate.items" :key="item.id"><strong>{{ item.name }}</strong><span>{{ item.phone || '--' }} · {{ displayName(item.owner_name) || '--' }} · {{ item.stage }}</span><small>{{ item.match_fields?.map(field => ({name: '名称重复', phone: '电话重复', customer_name: '名称重复', contact_info: '电话重复'}[field] || field)).join(' / ') }}</small></li></ul>
       <p v-if="duplicate.has_hidden_match">检测到疑似同名/同号客户，位于其他权限范围，建议联系主管确认。</p>
       <div v-if="pendingPayload" class="duplicate-actions"><button type="button" class="btn btn-secondary" :disabled="saving" @click="pendingPayload = null">取消</button><button type="button" class="btn btn-warning" :disabled="saving" @click="confirmDuplicate">{{ isCreate ? '仍要继续创建' : '仍要保存' }}</button></div>
     </section>

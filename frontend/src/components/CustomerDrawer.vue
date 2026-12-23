@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { STAGES, FOLLOWUP_METHODS, FOLLOWUP_RESULTS, formatDateTime, formatDate, formatAmount } from '../lib/format.js'
+import { STAGES, FOLLOWUP_METHODS, FOLLOWUP_RESULTS, formatDateTime, formatDate, formatAmount, userName as formatUserName } from '../lib/format.js'
 import Icon from './Icon.vue'
 import CustomerForm from './CustomerForm.vue'
 import AssignmentEditor from './AssignmentEditor.vue'
@@ -43,7 +43,7 @@ const canFollowup = computed(() => {
 const annotationOnly = computed(() => ['decision_maker', 'presales_support'].includes(props.actor?.role))
 const followupTitle = computed(() => props.actor?.role === 'decision_maker' ? '新增批示' : props.actor?.role === 'presales_support' ? '技术反馈' : '新增跟进')
 const logs = computed(() => props.customer?.followup_logs || [])
-const userName = id => props.users.find(user => user.user_id === id)?.name || id || '--'
+const userName = id => formatUserName(props.users, id)
 const missingAmount = computed(() => !Object.prototype.hasOwnProperty.call(props.customer || {}, 'estimated_amount'))
 
 function resetFollowup() {
@@ -106,7 +106,7 @@ function submitFollowup() {
           <div v-else-if="!customer" class="drawer-error-state" role="alert">
             <span class="error-state-icon"><Icon name="alert" :size="26" /></span>
             <h2 id="customer-drawer-title">无法加载客户档案</h2>
-            <p>{{ error || '未找到可见客户，请关闭后重新选择。' }}</p>
+            <p>{{ error || '未找到客户，请重新选择。' }}</p>
             <button type="button" class="btn btn-secondary" @click="close">关闭详情</button>
           </div>
           <div v-else-if="customer" class="drawer-scroll">
@@ -121,7 +121,7 @@ function submitFollowup() {
             <section class="profile-section">
               <div class="section-heading">
                 <h3>基本信息</h3>
-                <span :title="canEdit ? '编辑客户档案' : '当前身份对该客户仅有只读权限'">
+                <span :title="canEdit ? '编辑客户档案' : '只读'">
                   <button type="button" class="btn edit-toggle" :class="{ selected: editing }" :disabled="!canEdit || saving" @click="editing = !editing"><Icon :name="canEdit ? 'edit' : 'lock'" :size="15" />{{ editing ? '收起编辑' : canEdit ? '编辑资料' : '只读' }}</button>
                 </span>
               </div>
@@ -133,7 +133,7 @@ function submitFollowup() {
                   <div><dt>负责人</dt><dd class="owner-value"><span class="tiny-avatar">{{ userName(customer.owner_id).slice(0, 1) }}</span>{{ userName(customer.owner_id) }}</dd></div>
                   <div><dt>获得渠道</dt><dd>{{ customer.source_channel || '--' }}</dd></div>
                   <div><dt>建档日期</dt><dd>{{ formatDate(customer.start_date) }}</dd></div>
-                  <div><dt>预计金额 <small>万元</small></dt><dd class="amount-value" :class="{ restricted: missingAmount }">{{ missingAmount ? '--' : formatAmount(customer.estimated_amount) }}<small v-if="missingAmount">权限受限</small></dd></div>
+                  <div><dt>预计金额 <small>万元</small></dt><dd class="amount-value" :class="{ restricted: missingAmount }">{{ missingAmount ? '--' : formatAmount(customer.estimated_amount) }}</dd></div>
                   <div><dt>最近跟进</dt><dd>{{ formatDateTime(customer.last_followup_at) }}</dd></div>
                   <div><dt>下次跟进</dt><dd :class="{ overdue: customer.overdue_days > 0 }">{{ formatDate(customer.next_followup_at) }}<small v-if="customer.overdue_days > 0" class="overdue-note">逾期 {{ customer.overdue_days }} 天</small></dd></div>
                 </dl>
@@ -145,10 +145,10 @@ function submitFollowup() {
             <AssignmentEditor :customer="customer" :actor="actor" :users="users" :departments="departments" :saving="saving" @submit="emit('save-assignment', $event)"/>
             <p v-if="error && !editing" class="followup-alert" role="alert">{{ error }}</p>
             <section class="timeline-section">
-              <div class="section-heading"><h3>跟进记录 <span class="count-pill">{{ logs.length }}</span></h3><span class="timezone-note">北京时间</span></div>
+              <div class="section-heading"><h3>跟进记录 <span class="count-pill">{{ logs.length }}</span></h3></div>
               <div class="quick-followup" :class="{ disabled: !canFollowup }">
-                <button type="button" class="quick-followup-toggle" :aria-expanded="canFollowup && followupOpen" :disabled="!canFollowup" :title="!canFollowup ? '当前身份无新增跟进权限' : ''" @click="followupOpen = !followupOpen">
-                  <span><Icon :name="canFollowup ? 'plus' : 'lock'" :size="17" />{{ canFollowup ? followupTitle : '当前身份仅可查看跟进' }}</span><Icon v-if="canFollowup" name="chevron-down" :size="17" :class="{ rotated: followupOpen }" />
+                <button type="button" class="quick-followup-toggle" :aria-expanded="canFollowup && followupOpen" :disabled="!canFollowup" :title="!canFollowup ? '只读' : ''" @click="followupOpen = !followupOpen">
+                  <span><Icon :name="canFollowup ? 'plus' : 'lock'" :size="17" />{{ canFollowup ? followupTitle : '跟进记录只读' }}</span><Icon v-if="canFollowup" name="chevron-down" :size="17" :class="{ rotated: followupOpen }" />
                 </button>
                 <form v-if="canFollowup && followupOpen" class="followup-form" @submit.prevent="submitFollowup">
                   <fieldset :disabled="saving">
@@ -217,7 +217,6 @@ function submitFollowup() {
 .profile-grid dd { margin: 0; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; color: #4e4359; }
 .profile-grid dd.amount-value { font-weight: 600; font-variant-numeric: tabular-nums; color: #6b21a8; font-size: 17px; }
 .profile-grid dd.amount-value.restricted { color: #8c8296; font-size: 14px; font-weight: 400; }
-.amount-value small { color: #a295ae; font-size: 12px; margin-left: 8px; font-weight: 400; }
 .owner-value { display: flex; align-items: center; gap: 7px; }
 .tiny-avatar { display: inline-grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; background: #eee8f4; color: #8b6ba1; font-size: 12px; }
 .profile-grid dd.overdue { color: #cc4b5c; }
@@ -232,7 +231,6 @@ function submitFollowup() {
 .support-callout p { margin: 6px 0 0; font-size: 14px; line-height: 1.65; color: #7c638d; white-space: pre-wrap; }
 .timeline-section { padding-top: 27px; }
 .count-pill { font-size: 12px; font-weight: 500; color: #9b8ba9; background: #f4f0f7; padding: 1px 7px; border-radius: 5px; }
-.timezone-note { font-size: 12px; color: #a497ad; }
 .quick-followup { background: #fcfaff; border: 1px solid #e7daef; border-radius: 11px; overflow: hidden; margin-bottom: 26px; }
 .quick-followup.disabled { background: #faf9fb; border-color: #ede9f1; }
 .quick-followup-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; background: transparent; border: 0; padding: 14px 16px; font-family: inherit; font-size: 14px; font-weight: 600; color: #7e22ce; cursor: pointer; }

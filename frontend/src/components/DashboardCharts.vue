@@ -5,7 +5,7 @@ import { BarChart, FunnelChart } from 'echarts/charts'
 import { AriaComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import Icon from './Icon.vue'
-import { STAGES } from '../lib/format'
+import { STAGES, displayName } from '../lib/format'
 
 echarts.use([BarChart, FunnelChart, AriaComponent, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
@@ -42,7 +42,7 @@ async function renderCharts() {
   if (version !== renderVersion || !funnelElement.value || !performanceElement.value) return
   const stageCount = new Map((props.summary.by_stage || []).map(row => [row.stage, Number(row.customer_count) || 0]))
   const owners = props.summary.by_owner || []
-  const names = owners.map(row => (row.owner_name || row.owner_id || '--').replace(/（演示）/g, ''))
+  const names = owners.map(row => displayName(row.owner_name) || row.owner_id || '--')
   funnelChart = echarts.init(funnelElement.value, null, { renderer: 'canvas' })
   funnelChart.setOption({
     color: colors,

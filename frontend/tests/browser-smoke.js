@@ -1,7 +1,7 @@
 async (page) => {
   const check = (ok, message) => { if (!ok) throw new Error(message) }
   const api = async (path, user = 'sales_a') => (await page.request.get(new URL('/api/' + path, page.url()).href, { headers: { 'X-User-Id': user } })).json()
-  check(await page.getByRole('combobox', { name: '演示身份' }).inputValue() === 'sales_a', 'Default identity')
+  check(await page.getByRole('combobox', { name: '账号' }).inputValue() === 'sales_a', 'Default identity')
   const baseline = await api('customers?limit=20')
   await page.waitForFunction(total => document.querySelector('.kpi-number')?.textContent.trim() === `${total}位`, baseline.total)
   check(await page.locator('.customer-table tbody tr').count() === Math.min(20, baseline.total), 'Default page shows 20 authorized rows')
@@ -14,7 +14,7 @@ async (page) => {
   await page.waitForFunction(total => document.querySelector('.kpi-number')?.textContent.trim() === `${total}位`, overdue.total)
   await page.getByRole('button', { name: '重置筛选', exact: true }).click()
   await page.waitForFunction(total => document.querySelector('.kpi-number')?.textContent.trim() === `${total}位`, baseline.total)
-  await page.getByRole('combobox', { name: '演示身份' }).selectOption('presales')
+  await page.getByRole('combobox', { name: '账号' }).selectOption('presales')
   const support = await api('customers?limit=20', 'presales')
   await page.waitForFunction(total => document.querySelector('.kpi-number')?.textContent.trim() === `${total}位`, support.total)
   check(await page.getByText('权限受限', { exact: true }).count() === 1, 'Presales amount hidden')

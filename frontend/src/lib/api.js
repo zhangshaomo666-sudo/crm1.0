@@ -9,7 +9,9 @@ export class ApiError extends Error {
   }
 }
 
-function errorMessage(payload, status) {
+function errorMessage(payload, status, path) {
+  if (status === 401) return '账号无效或已停用，请选择可用账号'
+  if (status === 403 && path === '/api/users') return '账号信息加载失败，请联系管理员'
   const detail = payload?.detail
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail)) {
@@ -19,9 +21,8 @@ function errorMessage(payload, status) {
     }).join('；')
   }
   return {
-    401: '身份无效或已停用，请重新选择演示账号',
-    403: '当前身份没有此操作权限',
-    404: '未找到可见客户',
+    403: '无此操作权限',
+    404: '未找到客户',
     422: '请检查填写内容',
   }[status] || `请求失败（${status}）`
 }
@@ -54,7 +55,7 @@ export function createApi(getUserId) {
       })
     } catch (error) {
       if (error.name === 'AbortError') throw error
-      throw new ApiError('无法连接后端，请检查服务是否已启动', 0)
+      throw new ApiError('暂时无法连接服务，请稍后重试', 0)
     }
 
     if (response.ok) return response
@@ -63,16 +64,16 @@ export function createApi(getUserId) {
     try {
       payload = raw ? JSON.parse(raw) : null
     } catch {
-      throw new ApiError('后端响应格式异常，请检查接口代理配置', response.status)
+      throw new ApiError('服务响应异常，请稍后重试', response.status)
     }
-    throw new ApiError(errorMessage(payload, response.status), response.status, payload)
+    throw new ApiError(errorMessage(payload, response.status, path), response.status, payload)
   }
 
   async function request(path, options = {}) {
     const response = await fetchResponse(path, options)
     if (response.status === 204) return null
     try { return await response.json() }
-    catch { throw new ApiError('后端响应格式异常，请检查接口代理配置', response.status) }
+    catch { throw new ApiError('服务响应异常，请稍后重试', response.status) }
   }
 
   async function download(path, signal) {

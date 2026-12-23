@@ -51,9 +51,13 @@ export function formatAmount(value) {
   return amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+export function displayName(name) {
+  return typeof name === 'string' ? name.replace(/[（(]\s*演示\s*[）)]\s*$/u, '').trim() : ''
+}
+
 export function userName(users, id) {
   const user = Array.isArray(users) ? users.find((item) => item.user_id === id) : null
-  return user?.name?.replace(/（演示）/g, '') || id || '--'
+  return displayName(user?.name) || id || '--'
 }
 
 export function roleLabel(role) {

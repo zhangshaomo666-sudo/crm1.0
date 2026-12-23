@@ -1,6 +1,6 @@
 async (page) => {
   const check = (ok, message) => { if (!ok) throw new Error(message) }
-  const identity = page.getByRole('combobox', { name: '演示身份' })
+  const identity = page.getByRole('combobox', { name: '账号' })
   await identity.selectOption('ceo')
   await page.getByRole('button', { name: '客户列表', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('.kpi-number')?.textContent.trim() === '150位')
