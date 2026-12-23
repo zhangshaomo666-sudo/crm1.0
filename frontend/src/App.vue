@@ -1,6 +1,7 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './components/Icon.vue'
+import CrmSidebar from './components/CrmSidebar.vue'
 import CustomerDrawer from './components/CustomerDrawer.vue'
 import CustomerForm from './components/CustomerForm.vue'
 import AuditLog from './components/AuditLog.vue'
@@ -20,11 +21,9 @@ const loading = ref(true)
 const loadError = ref('')
 const keyword = ref('')
 const search = ref('')
-const category = ref('')
+const scopeKey = ref('all')
 const stage = ref('')
 const priority = ref('')
-const overdue = ref(false)
-const support = ref(false)
 const offset = ref(0)
 const pageSize = ref(20)
 const activeView = ref('customers')
@@ -38,27 +37,65 @@ const exporting = ref(false)
 const exportError = ref('')
 const toast = ref('')
 const mobileNav = ref(false)
+const sidebarCollapsed = ref(false)
+const sidebarCounts = ref(null)
 const createDialog = ref(null)
-let searchTimer, toastTimer, controller, detailController, exportController, refreshVersion = 0, detailVersion = 0, resettingFilters = false
+let searchTimer, toastTimer, controller, detailController, exportController, countsController, refreshVersion = 0, detailVersion = 0, countsVersion = 0, resettingFilters = false
 
+const scopeFilters = computed(() => ({
+  all: {}, agents: { customer_type: '代理' }, projects: { customer_type: '项目' }, consumers: { customer_type: 'C端' },
+  overdue: { overdue: true }, support: { need_support: true },
+})[scopeKey.value])
 const filters = computed(() => ({
-  customer_type: category.value || undefined,
+  ...scopeFilters.value,
   keyword: search.value.trim() || undefined,
   stage: stage.value || undefined,
   priority: priority.value || undefined,
-  overdue: overdue.value ? true : undefined,
-  need_support: support.value ? true : undefined,
 }))
 const canCreate = computed(() => actor.value?.permissions?.can_create_customer ?? ['company_leader', 'department_manager', 'salesperson', 'marketing'].includes(actor.value?.role))
 const amountVisible = computed(() => summary.value && Object.hasOwn(summary.value, 'estimated_amount_total'))
-const hasCriteria = computed(() => Object.values(filters.value).some(value => value !== undefined))
-const hasFilters = computed(() => hasCriteria.value || Boolean(keyword.value) || offset.value !== 0 || pageSize.value !== 20)
+const hasFilters = computed(() => Boolean(keyword.value || search.value || stage.value || priority.value) || offset.value !== 0 || pageSize.value !== 20)
 const page = computed(() => Math.floor(offset.value / pageSize.value) + 1)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
-const activeTitle = computed(() => ({ customers: '客户列表', pipeline: '数据看板', audit: '审计日志' })[activeView.value])
 const auditRoles = ['decision_maker', 'company_leader', 'system_admin']
 const selectedRole = computed(() => users.value.find(user => user.user_id === userId.value)?.role)
 const canAudit = computed(() => auditRoles.includes(selectedRole.value) && (actor.value?.permissions?.can_view_audit_logs ?? true))
+const canBusiness = computed(() => selectedRole.value !== 'system_admin')
+const navigationPaths = {
+  pipeline: ['工作台', '数据看板'], overdue: ['工作台', '逾期未跟进'], support: ['工作台', '技术支持协同'],
+  all: ['客户管理', '客户目录', '全部客户'], agents: ['客户管理', '客户目录', '代理客户'],
+  projects: ['客户管理', '客户目录', '项目客户'], consumers: ['客户管理', '客户目录', 'C端客户'],
+  audit: ['系统与合规', '审计日志'],
+}
+const activeNavigation = computed(() => {
+  if (activeView.value === 'pipeline') return 'pipeline'
+  if (activeView.value === 'audit') return 'audit'
+  return scopeKey.value
+})
+const breadcrumbs = computed(() => navigationPaths[activeNavigation.value])
+
+function clearSidebarCounts() {
+  ++countsVersion; countsController?.abort(); sidebarCounts.value = null
+}
+async function refreshSidebarCounts() {
+  const identity = userId.value
+  if (actor.value?.user_id !== identity || actor.value.role === 'system_admin') { clearSidebarCounts(); return }
+  const version = ++countsVersion
+  countsController?.abort(); countsController = new AbortController()
+  try {
+    const data = await api.summary({}, countsController.signal)
+    if (version !== countsVersion || identity !== userId.value) return
+    // Store only navigation counts; filtered KPI and monetary data stay separate.
+    sidebarCounts.value = { total_customers: data.total_customers, overdue_count: data.overdue_count, need_support_count: data.need_support_count }
+  } catch (error) {
+    if (error.name !== 'AbortError' && version === countsVersion && identity === userId.value) sidebarCounts.value = null
+  }
+}
+function refreshSidebarOnFocus() { if (!document.hidden) refreshSidebarCounts() }
+function toggleSidebar() {
+  if (mobileNav.value) mobileNav.value = false
+  else sidebarCollapsed.value = !sidebarCollapsed.value
+}
 
 function notify(message) {
   toast.value = message
@@ -80,6 +117,7 @@ async function refresh({ clear = false } = {}) {
     const identity = await api.me(signal)
     if (version !== refreshVersion) return
     actor.value = identity
+    refreshSidebarCounts()
     if (identity.role === 'system_admin' && activeView.value !== 'audit') {
       activeView.value = 'audit'
       return
@@ -108,13 +146,13 @@ async function refresh({ clear = false } = {}) {
     try {
       const identity = await api.me(signal)
       if (version === refreshVersion) actor.value = identity
-    } catch { if (version === refreshVersion) actor.value = null }
+    } catch { if (version === refreshVersion) { actor.value = null; clearSidebarCounts() } }
   } finally { if (version === refreshVersion) loading.value = false }
 }
 
 async function resetFilters({ reload = true } = {}) {
   resettingFilters = true; clearTimeout(searchTimer)
-  keyword.value = ''; search.value = ''; category.value = ''; stage.value = ''; priority.value = ''; overdue.value = false; support.value = false; offset.value = 0; pageSize.value = 20; exportError.value = ''
+  keyword.value = ''; search.value = ''; stage.value = ''; priority.value = ''; offset.value = 0; pageSize.value = 20; exportError.value = ''
   await nextTick(); resettingFilters = false
   if (reload && activeView.value !== 'audit') await refresh()
 }
@@ -129,9 +167,16 @@ async function exportCustomers() {
   } catch (error) { if (error.name !== 'AbortError' && identity === userId.value) exportError.value = error.message || '导出失败，请重试' }
   finally { if (identity === userId.value) exporting.value = false }
 }
-function switchView(view) {
-  if (view === 'audit' && !canAudit.value) return
-  activeView.value = view; mobileNav.value = false
+async function navigate(key) {
+  if (!Object.hasOwn(navigationPaths, key) || (key === 'audit' ? !canAudit.value : !canBusiness.value)) return
+  resettingFilters = true; clearTimeout(searchTimer); closeDetail()
+  keyword.value = ''; search.value = ''; stage.value = ''; priority.value = ''
+  scopeKey.value = ['pipeline', 'audit'].includes(key) ? 'all' : key
+  offset.value = 0; pageSize.value = 20; exportError.value = ''
+  activeView.value = key === 'pipeline' ? 'pipeline' : key === 'audit' ? 'audit' : 'customers'
+  mobileNav.value = false
+  await nextTick(); resettingFilters = false
+  await refresh({ clear: true })
 }
 function closeDetail() { ++detailVersion; detailController?.abort(); selectedId.value = null; detail.value = null; formError.value = ''; detailLoading.value = false }
 async function openDetail(id) {
@@ -192,6 +237,7 @@ async function saveAssignment(payload) {
   finally { saving.value = false }
 }
 function escapeKey(event) {
+  if (event.key === 'Escape') mobileNav.value = false
   if (event.key === 'Escape' && !saving.value) { closeDetail(); showCreate.value = false }
   if (event.key === 'Tab' && showCreate.value && createDialog.value) {
     const controls = [...createDialog.value.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])')].filter(element => element.offsetParent !== null)
@@ -208,8 +254,9 @@ watch(keyword, value => { if (resettingFilters) return; clearTimeout(searchTimer
 watch(filters, () => { if (resettingFilters || activeView.value === 'audit') return; if (offset.value) offset.value = 0; else refresh() })
 watch(offset, () => { if (!resettingFilters && activeView.value !== 'audit') refresh() })
 watch(pageSize, () => { if (resettingFilters || activeView.value === 'audit') return; if (offset.value) offset.value = 0; else refresh() })
-watch(activeView, () => { closeDetail(); refresh({ clear: true }) })
+watch(activeView, () => { if (!resettingFilters) { closeDetail(); refresh({ clear: true }) } })
 watch(userId, () => {
+  clearSidebarCounts()
   closeDetail(); showCreate.value = false; formError.value = ''; offset.value = 0
   exportController?.abort(); exporting.value = false; exportError.value = ''
   items.value = []; summary.value = null; total.value = 0; actor.value = null
@@ -218,29 +265,24 @@ watch(userId, () => {
 })
 onMounted(async () => {
   document.addEventListener('keydown', escapeKey)
+  window.addEventListener('focus', refreshSidebarOnFocus)
+  document.addEventListener('visibilitychange', refreshSidebarOnFocus)
   try {
     ;[users.value, departments.value] = await Promise.all([api.users(), api.departments()])
     if (!users.value.some(user => user.user_id === userId.value)) userId.value = users.value[0]?.user_id || 'sales_a'
     await refresh({ clear: true })
   } catch (error) { loading.value = false; loadError.value = error.message }
 })
-onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportController?.abort(); clearTimeout(searchTimer); clearTimeout(toastTimer); document.removeEventListener('keydown', escapeKey); document.body.style.overflow = '' })
+onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportController?.abort(); clearSidebarCounts(); clearTimeout(searchTimer); clearTimeout(toastTimer); document.removeEventListener('keydown', escapeKey); window.removeEventListener('focus', refreshSidebarOnFocus); document.removeEventListener('visibilitychange', refreshSidebarOnFocus); document.body.style.overflow = '' })
 </script>
 
 <template>
-  <div class="app-shell">
-    <aside class="sidebar" :class="{ 'mobile-open': mobileNav }">
-      <div class="brand"><Icon name="layout" :size="20"/><span>客户管理</span></div>
-      <nav aria-label="主导航">
-        <button :class="['nav-item', { active: activeView === 'customers' }]" :aria-current="activeView === 'customers' ? 'page' : undefined" @click="switchView('customers')"><Icon name="contact" :size="18"/><span>客户列表</span></button>
-        <button :class="['nav-item', { active: activeView === 'pipeline' }]" :aria-current="activeView === 'pipeline' ? 'page' : undefined" @click="switchView('pipeline')"><Icon name="chart" :size="18"/><span>数据看板</span></button>
-        <button v-if="canAudit" :class="['nav-item', { active: activeView === 'audit' }]" :aria-current="activeView === 'audit' ? 'page' : undefined" @click="switchView('audit')"><Icon name="file" :size="18"/><span>审计日志</span></button>
-      </nav>
-    </aside>
+  <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
+    <CrmSidebar :active-key="activeNavigation" :counts="sidebarCounts" :can-audit="canAudit" :can-business="canBusiness" :collapsed="sidebarCollapsed" :mobile-open="mobileNav" @navigate="navigate" @toggle-collapse="toggleSidebar"/>
     <div v-if="mobileNav" class="nav-backdrop" @click="mobileNav = false"/>
     <div class="workspace">
       <header class="topbar">
-        <div class="topbar-title"><button class="icon-button mobile-menu" aria-label="打开导航" @click="mobileNav = !mobileNav"><Icon name="menu" :size="18"/></button><h1>{{ activeTitle }}</h1></div>
+        <div class="topbar-title"><button class="icon-button mobile-menu" aria-label="打开导航" :aria-expanded="mobileNav" @click="mobileNav = !mobileNav"><Icon name="menu" :size="18"/></button><nav class="breadcrumbs" aria-label="面包屑"><ol><li v-for="(label, index) in breadcrumbs" :key="label" :class="{ 'breadcrumb-ancestor': index < breadcrumbs.length - 1 }"><h1 v-if="index === breadcrumbs.length - 1">{{ label }}</h1><span v-else>{{ label }}</span></li></ol></nav></div>
         <div class="topbar-actions"><div class="identity-avatar" aria-hidden="true">{{ actor?.name?.slice(0, 1) || '人' }}</div><label class="identity-picker"><select v-model="userId" aria-label="账号" :disabled="saving || !users.length"><option v-for="user in users" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }} · {{ user.job_title }}</option></select><Icon name="chevron-down" :size="14"/></label></div>
       </header>
       <main class="main-content">
@@ -254,36 +296,31 @@ onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportCo
 
           <section class="customer-workspace">
             <section class="filter-panel" aria-label="客户筛选">
-              <div class="filter-top">
-                <div class="category-tabs" role="tablist" aria-label="客户分类"><button v-for="tab in [{ value: '', label: '全部客户' }, { value: '代理', label: '代理' }, { value: '项目', label: '项目' }, { value: 'C端', label: 'C端' }]" :key="tab.value" role="tab" :aria-selected="category === tab.value" :class="{ selected: category === tab.value }" @click="category = tab.value">{{ tab.label }}</button></div>
-                <span class="record-count">{{ total }} 位客户</span>
-              </div>
-              <div class="toolbar-scroll"><div class="filter-row">
-                <label class="search-field"><Icon name="search" :size="16"/><input v-model="keyword" aria-label="搜索客户" placeholder="搜索客户、联系人"/><button v-if="keyword" class="clear-search" aria-label="清空搜索" @click="keyword = ''"><Icon name="x" :size="14"/></button></label>
-                <div class="select-wrap"><select v-model="stage" aria-label="筛选阶段"><option value="">所有阶段</option><option v-for="value in STAGES" :key="value">{{ value }}</option></select><Icon name="chevron-down" :size="14"/></div>
-                <div class="select-wrap priority-select"><select v-model="priority" aria-label="筛选优先级"><option value="">所有优先级</option><option v-for="value in PRIORITIES" :key="value" :value="value">{{ value }}优先级</option></select><Icon name="chevron-down" :size="14"/></div>
-                <button :class="['toggle-filter', { selected: overdue }]" :aria-pressed="overdue" @click="overdue = !overdue">仅看逾期</button>
-                <button :class="['toggle-filter', { selected: support }]" :aria-pressed="support" @click="support = !support">仅看需支持</button>
-                <button :class="['btn', 'reset-button', { active: hasFilters }]" :disabled="!hasFilters" @click="resetFilters">重置筛选</button>
-                <div class="toolbar-actions">
-                  <button v-if="activeView === 'customers'" class="btn btn-secondary" :disabled="loading || exporting || !actor || actor.role === 'system_admin'" @click="exportCustomers"><Icon :name="exporting ? 'refresh' : 'file'" :size="14" :class="{ spinning: exporting }"/>{{ exporting ? '导出中…' : '导出 CSV' }}</button>
-                  <button class="btn btn-primary" :disabled="!canCreate || loading" :title="canCreate ? '新建客户档案' : '无新建权限'" @click="showCreate = true; formError = ''"><Icon name="plus" :size="16"/>新建客户</button>
-                  <button class="icon-button refresh-button" aria-label="刷新数据" title="刷新数据" :disabled="loading" @click="refresh()"><Icon name="refresh" :size="16" :class="{ spinning: loading }"/></button>
+              <div class="filter-row">
+                <div class="toolbar-filters">
+                  <label class="search-field"><Icon name="search" :size="16"/><input v-model="keyword" aria-label="搜索客户" placeholder="搜索客户、联系人"/><button v-if="keyword" class="clear-search" aria-label="清空搜索" @click="keyword = ''"><Icon name="x" :size="14"/></button></label>
+                  <div class="select-wrap"><select v-model="stage" aria-label="筛选阶段"><option value="">所有阶段</option><option v-for="value in STAGES" :key="value">{{ value }}</option></select><Icon name="chevron-down" :size="14"/></div>
+                  <div class="select-wrap priority-select"><select v-model="priority" aria-label="筛选优先级"><option value="">所有优先级</option><option v-for="value in PRIORITIES" :key="value" :value="value">{{ value }}优先级</option></select><Icon name="chevron-down" :size="14"/></div>
+                  <button :class="['btn', 'reset-button', { active: hasFilters }]" :disabled="!hasFilters" @click="resetFilters">重置</button>
                 </div>
-              </div></div>
+                <div class="toolbar-actions">
+                  <button class="btn btn-secondary" :disabled="loading || exporting || !actor || actor.role === 'system_admin'" @click="exportCustomers"><Icon :name="exporting ? 'refresh' : 'file'" :size="14" :class="{ spinning: exporting }"/>{{ exporting ? '导出中…' : '导出 CSV' }}</button>
+                  <button class="btn btn-primary" :disabled="!canCreate || loading" :title="canCreate ? '新建客户档案' : '无新建权限'" @click="showCreate = true; formError = ''"><Icon name="plus" :size="16"/>新建客户</button>
+                </div>
+              </div>
             </section>
             <p v-if="exportError" class="export-error" role="alert">{{ exportError }}</p>
             <section class="data-panel" v-if="activeView === 'customers'" aria-label="客户档案">
               <div v-if="loadError" class="error-state" role="alert"><Icon name="shield" :size="24"/><h3>{{ actor?.role === 'system_admin' ? '无业务数据访问权限' : '数据加载失败' }}</h3><p>{{ loadError }}</p><button class="btn btn-secondary" @click="refresh()">重新加载</button></div>
               <template v-else>
-                <div class="table-scroll" :class="{ 'table-loading': loading }"><table class="customer-table"><thead><tr><th class="name-column">客户名称</th><th>类型</th><th>阶段</th><th>优先级</th><th>负责人</th><th class="date-column">最近跟进时间</th><th class="date-column">下次跟进</th><th class="amount-column">预计金额 <small>万元</small></th><th>支持</th><th class="arrow-column"></th></tr></thead><tbody>
+                <div class="table-scroll" :class="{ 'table-loading': loading }"><table class="customer-table"><colgroup><col class="col-customer"/><col class="col-type"/><col class="col-stage"/><col class="col-priority"/><col class="col-owner"/><col class="col-last"/><col class="col-next"/><col class="col-amount"/><col class="col-support"/><col class="col-arrow"/></colgroup><thead><tr><th class="name-column">客户名称</th><th>类型</th><th>阶段</th><th>优先级</th><th>负责人</th><th class="date-column">最近跟进时间</th><th class="date-column">下次跟进</th><th class="amount-column">预计金额 <small>万元</small></th><th>支持</th><th class="arrow-column"></th></tr></thead><tbody>
                   <tr v-for="customer in items" :key="customer.customer_id" tabindex="0" :aria-label="'查看 ' + customer.customer_name" @click="openDetail(customer.customer_id)" @keydown.enter="openDetail(customer.customer_id)">
-                    <td><div class="customer-name-cell"><span class="customer-name">{{ customer.customer_name }}</span><span class="customer-contact">{{ customer.contact_name }}</span></div></td>
+                    <td><div class="customer-name-cell"><span class="customer-name" :title="customer.customer_name">{{ customer.customer_name }}</span><span class="customer-contact">{{ customer.contact_name }}</span></div></td>
                     <td><span class="badge type-label">{{ customer.customer_type }}</span></td>
                     <td><span :class="['stage-label', { 'stage-won': customer.stage === '成交' }]"><i class="status-dot"/>{{ customer.stage }}</span></td>
                     <td><span :class="['priority-tag', { high: customer.priority === '高' }]"><i/>{{ customer.priority }}</span></td>
-                    <td class="owner-cell">{{ userName(users, customer.owner_id) }}</td>
-                    <td class="date-cell">{{ formatDateTime(customer.last_followup_at) }}</td>
+                    <td class="owner-cell" :title="userName(users, customer.owner_id)">{{ userName(users, customer.owner_id) }}</td>
+                    <td class="date-cell" :title="formatDateTime(customer.last_followup_at)">{{ formatDateTime(customer.last_followup_at) }}</td>
                     <td class="date-cell"><div :class="['next-date', { danger: customer.overdue_days > 0 }]">{{ formatDate(customer.next_followup_at) }}<span v-if="customer.overdue_days > 0" class="overdue-label">逾期 {{ customer.overdue_days }} 天</span></div></td>
                     <td class="amount-cell">{{ formatAmount(customer.estimated_amount) }}</td>
                     <td><span v-if="customer.need_support" class="support-tag"><Icon name="support" :size="13"/>需支持</span><span v-else class="neutral-dash">—</span></td>

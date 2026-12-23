@@ -11,7 +11,7 @@ async (page) => {
   check(await page.locator('.scope-pill, .workspace-footer, .kpi-caption, .footer-timezone, .timezone-note').count() === 0, 'Explanatory captions removed')
 
   await account.selectOption('sales_a')
-  await page.getByRole('button', { name: '客户列表', exact: true }).click()
+  await page.getByRole('button', { name: '全部客户', exact: true }).click()
   await page.locator('.customer-table tbody tr').first().waitFor()
   await page.locator('.customer-table tbody tr').first().click()
   const drawer = page.locator('.crm-drawer')
@@ -25,7 +25,7 @@ async (page) => {
   check((await performance.getAttribute('aria-label'))?.includes('负责人'), 'Dashboard performance chart rendered')
 
   await account.selectOption('ceo')
-  await page.getByRole('button', { name: '客户列表', exact: true }).click()
+  await page.getByRole('button', { name: '全部客户', exact: true }).click()
   await page.locator('.customer-table tbody tr').first().waitFor()
   await page.getByRole('button', { name: '新建客户', exact: true }).click()
   const form = page.getByRole('dialog', { name: '新建客户', exact: true })
