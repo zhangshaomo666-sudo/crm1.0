@@ -57,7 +57,11 @@ watch(() => [props.collapsed, props.mobileOpen, props.activeKey], hideTooltip)
 
 <template>
   <aside class="sidebar crm-sidebar" :class="{ 'is-compact': compact, 'mobile-open': mobileOpen }" aria-label="侧边栏">
-    <div class="sidebar-brand" :title="compact ? '客户管理' : undefined"><Icon name="layout" :size="20"/><span>客户管理</span></div>
+    <div class="sidebar-brand" :title="compact ? 'TsingWin · 客户管理' : undefined">
+      <Icon name="layout" :size="20"/>
+      <span class="brand-wordmark">TsingWin</span>
+      <span class="brand-module">客户管理</span>
+    </div>
     <nav class="sidebar-navigation" aria-label="主导航" @scroll="hideTooltip">
       <template v-if="canBusiness">
         <section class="nav-group" aria-labelledby="sidebar-work-title">
@@ -69,7 +73,7 @@ watch(() => [props.collapsed, props.mobileOpen, props.activeKey], hideTooltip)
         </section>
 
         <section class="nav-group" aria-labelledby="sidebar-customers-title">
-          <h2 id="sidebar-customers-title" class="nav-group-title">客户管理</h2>
+          <h2 id="sidebar-customers-title" class="nav-group-title">客户档案</h2>
           <button class="sidebar-link tree-toggle" :class="{ 'has-active-child': directoryItems.some(item => item.key === activeKey) }" aria-label="客户目录" :aria-expanded="compact || directoryOpen" aria-controls="sidebar-directory" :title="compact ? '客户目录' : undefined" @click="toggleTree()" @mouseenter="showTooltip($event, '客户目录')" @mouseleave="hideTooltip" @focus="showTooltip($event, '客户目录')" @blur="hideTooltip">
             <Icon name="contact" :size="17"/><span class="sidebar-link-label">客户目录</span><Icon class="tree-chevron" :name="directoryOpen ? 'chevron-down' : 'chevron-right'" :size="14"/>
           </button>
@@ -95,23 +99,30 @@ watch(() => [props.collapsed, props.mobileOpen, props.activeKey], hideTooltip)
 </template>
 
 <style scoped>
-.crm-sidebar { position: fixed; inset: 0 auto 0 0; width: var(--sidebar-width, 234px); display: flex; flex-direction: column; background: var(--surface-subtle); border-right: 1px solid var(--border); z-index: 30; }
-.sidebar-brand { height: var(--topbar-height); flex: 0 0 var(--topbar-height); display: flex; align-items: center; gap: 9px; padding: 0 18px; font-size: 15px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.crm-sidebar { position: fixed; inset: 0 auto 0 0; width: var(--sidebar-width, 234px); display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--border); z-index: 30; }
+.sidebar-brand { height: var(--topbar-height); flex: 0 0 var(--topbar-height); display: flex; align-items: center; gap: 8px; padding: 0 18px; border-bottom: 1px solid var(--border); background: var(--surface-hover); white-space: nowrap; }
 .sidebar-brand > svg { color: var(--brand); }
+.brand-wordmark { color: var(--brand); font-size: 17px; font-weight: 700; line-height: 1; }
+.brand-module { color: var(--text-body); font-size: 13px; font-weight: 500; border-left: 1px solid var(--border-strong); padding-left: 8px; }
 .sidebar-navigation { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 14px 12px 18px; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .nav-group + .nav-group { margin-top: 17px; }
-.nav-group-title { color: var(--text-muted); font-size: 11px; line-height: 18px; font-weight: 500; margin: 0 8px 6px; white-space: nowrap; }
-.sidebar-link { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; margin: 0 0 2px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text-body); font-size: 14px; line-height: 20px; text-align: left; white-space: nowrap; }
+.nav-group-title { color: var(--brand-muted); font-size: 11px; line-height: 18px; font-weight: 500; margin: 0 8px 6px; white-space: nowrap; }
+.sidebar-link { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; margin: 0 0 2px; padding: 0 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-body); font-size: 14px; line-height: 20px; text-align: left; white-space: nowrap; }
 .sidebar-link > svg { color: var(--text-muted); }
 .sidebar-link-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-link:hover { background: var(--surface-hover); color: var(--text); }
-.sidebar-link.active { background: var(--brand-subtle); color: var(--brand); font-weight: 500; }
-.sidebar-link.active > svg { color: var(--brand); }
-.sidebar-link.active::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 1px; background: var(--brand); }
+.sidebar-link.active { background: var(--brand); color: var(--surface); font-weight: 600; }
+.sidebar-link.active > svg { color: currentColor; }
+.sidebar-link.active:not(.tree-child):hover { background: var(--brand-hover); }
+.sidebar-link.active:not(.tree-child):active { background: var(--brand-pressed); }
+.sidebar-link.tree-child.active { background: var(--brand-subtle); color: var(--brand); }
 .sidebar-link.has-active-child { color: var(--text); font-weight: 500; }
 .tree-chevron { margin-left: auto; }
-.sidebar-count { display: inline-block; min-width: 22px; margin-left: auto; padding: 0 5px; border: 1px solid transparent; border-radius: 4px; background: #ECEEF1; font-size: 11px; line-height: 18px; font-weight: 500; text-align: center; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.sidebar-count { display: inline-block; min-width: 22px; margin-left: auto; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-subtle); font-size: 11px; line-height: 18px; font-weight: 500; text-align: center; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .sidebar-count.count-alert { color: var(--danger); background: #FEF2F2; }
+.sidebar-link.active:not(.tree-child) .sidebar-count { border-color: transparent; background: var(--brand-subtle); color: var(--brand-pressed); }
+.sidebar-link.active:not(.tree-child) .count-alert { background: var(--surface); color: var(--danger); }
+.tree-child.active .sidebar-count { background: var(--surface); color: var(--brand); }
 .sidebar-tree { position: relative; padding-left: 14px; }
 .sidebar-tree::before { content: ''; position: absolute; left: 17px; top: 2px; bottom: 8px; width: 1px; background: var(--border); }
 .tree-child { padding-left: 18px; gap: 8px; }

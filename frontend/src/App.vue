@@ -283,7 +283,15 @@ onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportCo
     <div class="workspace">
       <header class="topbar">
         <div class="topbar-title"><button class="icon-button mobile-menu" aria-label="打开导航" :aria-expanded="mobileNav" @click="mobileNav = !mobileNav"><Icon name="menu" :size="18"/></button><nav class="breadcrumbs" aria-label="面包屑"><ol><li v-for="(label, index) in breadcrumbs" :key="label" :class="{ 'breadcrumb-ancestor': index < breadcrumbs.length - 1 }"><h1 v-if="index === breadcrumbs.length - 1">{{ label }}</h1><span v-else>{{ label }}</span></li></ol></nav></div>
-        <div class="topbar-actions"><div class="identity-avatar" aria-hidden="true">{{ actor?.name?.slice(0, 1) || '人' }}</div><label class="identity-picker"><select v-model="userId" aria-label="账号" :disabled="saving || !users.length"><option v-for="user in users" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }} · {{ user.job_title }}</option></select><Icon name="chevron-down" :size="14"/></label></div>
+        <label class="topbar-actions">
+          <span class="identity-avatar" aria-hidden="true">{{ actor?.name?.slice(0, 1) || '人' }}</span>
+          <span class="identity-picker">
+            <select v-model="userId" aria-label="账号" :disabled="saving || !users.length">
+              <option v-for="user in users" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }} · {{ user.job_title }}</option>
+            </select>
+            <Icon name="chevron-down" :size="14"/>
+          </span>
+        </label>
       </header>
       <main class="main-content">
         <template v-if="activeView !== 'audit'">

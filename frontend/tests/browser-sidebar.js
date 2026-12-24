@@ -36,6 +36,8 @@ async (page) => {
   await waitCustomers(scope.total_customers)
   await checkBadges(scope)
   await checkActive('全部客户')
+  check(await page.locator('.sidebar').getByRole('heading', { name: '客户档案', exact: true }).count() === 1, 'Customer directory group uses the record label')
+  check(await page.locator('.sidebar').getByText('客户管理', { exact: true }).count() === 1, 'Module name appears once in the sidebar')
   check((await page.locator('.sidebar').boundingBox()).width >= 228 && (await page.locator('.sidebar').boundingBox()).width <= 240, 'Expanded sidebar is 228–240px')
   await checkBreadcrumb('客户管理', '客户目录', '全部客户')
 
@@ -56,11 +58,21 @@ async (page) => {
     await checkBadges(scope)
     check(await page.getByRole('combobox', { name: '筛选阶段', exact: true }).inputValue() === '', `${preset.label} starts without a stage condition`)
     check(await page.getByRole('combobox', { name: '筛选优先级', exact: true }).inputValue() === '', `${preset.label} starts without a priority condition`)
-    const secondary = { ...preset.filters, keyword: '虚构', stage: '方案报价', priority: '高' }
+    const stageAndPriority = { ...preset.filters, stage: '方案报价', priority: '高' }
+    const candidates = await api('customers?' + new URLSearchParams({ ...stageAndPriority, limit: 1 }))
+    check(candidates.items.length === 1, `${preset.label} has a matching proposal fixture`)
+    const keyword = candidates.items[0].customer_name
+    const secondary = { ...stageAndPriority, keyword }
     const narrowed = await api('customers?' + new URLSearchParams(secondary) + '&limit=20')
-    await page.getByRole('textbox', { name: '搜索客户', exact: true }).fill('虚构')
     await page.getByRole('combobox', { name: '筛选阶段', exact: true }).selectOption('方案报价')
     await page.getByRole('combobox', { name: '筛选优先级', exact: true }).selectOption('高')
+    const searchResponse = page.waitForResponse(response => {
+      const { pathname, searchParams } = new URL(response.url())
+      return pathname === '/api/customers' && response.ok()
+        && Object.entries(secondary).every(([key, value]) => searchParams.get(key) === String(value))
+    })
+    await page.getByRole('textbox', { name: '搜索客户', exact: true }).fill(keyword)
+    check((await (await searchResponse).json()).total === narrowed.total, 'Combined keyword and scope reach the customer API')
     await waitCustomers(narrowed.total)
     await checkActive(preset.label)
     await checkBreadcrumb(...preset.breadcrumb)

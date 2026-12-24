@@ -57,22 +57,55 @@ DEMO_USERS = (
 # name, type, owner, stage, priority, amount (万元), next-date offset,
 # support assignee. The sales_east branch belongs under sales; operations does not.
 DEMO_CUSTOMERS = (
-    ("华东示例代理商", CustomerType.AGENT, "sales_a", CustomerStage.NEGOTIATION, Priority.HIGH, "85.00", -5, "presales"),
-    ("南城示例渠道商", CustomerType.AGENT, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "36.50", 0, None),
-    ("北区示例经销商", CustomerType.AGENT, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "68.00", 6, "presales_b"),
-    ("西岭示例代理商", CustomerType.AGENT, "sales_c", CustomerStage.INITIAL_CONTACT, Priority.LOW, None, -2, None),
-    ("江滨示例渠道商", CustomerType.AGENT, "sales_b", CustomerStage.WON, Priority.HIGH, "42.00", -10, None),
-    ("示例大学实验室", CustomerType.PROJECT, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "120.00", -3, "presales"),
-    ("示例产业园项目", CustomerType.PROJECT, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "260.00", 3, "presales_b"),
-    ("示例医院信息中心", CustomerType.PROJECT, "sales_a", CustomerStage.COOPERATION_DETAILS, Priority.HIGH, "180.00", 0, None),
-    ("示例研究所项目", CustomerType.PROJECT, "sales_c", CustomerStage.ON_HOLD, Priority.LOW, "95.00", -12, None),
-    ("示例制造企业试点", CustomerType.PROJECT, "sales_b", CustomerStage.NEGOTIATION, Priority.MEDIUM, "73.00", 7, None),
-    ("张先生（脱敏样本）", CustomerType.CONSUMER, "sales_a", CustomerStage.INITIAL_CONTACT, Priority.LOW, "0.80", -1, None),
-    ("李女士（脱敏样本）", CustomerType.CONSUMER, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "1.20", 2, None),
-    ("王先生（脱敏样本）", CustomerType.CONSUMER, "sales_a", CustomerStage.LOST, Priority.LOW, None, -8, None),
-    ("赵女士（脱敏样本）", CustomerType.CONSUMER, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "2.50", 0, "presales"),
-    ("刘先生（脱敏样本）", CustomerType.CONSUMER, "sales_b", CustomerStage.WON, Priority.MEDIUM, "1.60", 4, None),
+    ("华东启航代理商", CustomerType.AGENT, "sales_a", CustomerStage.NEGOTIATION, Priority.HIGH, "85.00", -5, "presales"),
+    ("南城远联渠道商", CustomerType.AGENT, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "36.50", 0, None),
+    ("北区和序经销商", CustomerType.AGENT, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "68.00", 6, "presales_b"),
+    ("西岭新澜代理商", CustomerType.AGENT, "sales_c", CustomerStage.INITIAL_CONTACT, Priority.LOW, None, -2, None),
+    ("江滨云桥渠道商", CustomerType.AGENT, "sales_b", CustomerStage.WON, Priority.HIGH, "42.00", -10, None),
+    ("滨江智能实验室", CustomerType.PROJECT, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "120.00", -3, "presales"),
+    ("青禾科创园数字化项目", CustomerType.PROJECT, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "260.00", 3, "presales_b"),
+    ("安澜医院信息中心", CustomerType.PROJECT, "sales_a", CustomerStage.COOPERATION_DETAILS, Priority.HIGH, "180.00", 0, None),
+    ("明川材料研究所", CustomerType.PROJECT, "sales_c", CustomerStage.ON_HOLD, Priority.LOW, "95.00", -12, None),
+    ("澄岳精工产线试点", CustomerType.PROJECT, "sales_b", CustomerStage.NEGOTIATION, Priority.MEDIUM, "73.00", 7, None),
+    ("张景然", CustomerType.CONSUMER, "sales_a", CustomerStage.INITIAL_CONTACT, Priority.LOW, "0.80", -1, None),
+    ("李芷宁", CustomerType.CONSUMER, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "1.20", 2, None),
+    ("王承泽", CustomerType.CONSUMER, "sales_a", CustomerStage.LOST, Priority.LOW, None, -8, None),
+    ("赵明远", CustomerType.CONSUMER, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "2.50", 0, "presales"),
+    ("刘书航", CustomerType.CONSUMER, "sales_b", CustomerStage.WON, Priority.MEDIUM, "1.60", 4, None),
 )
+
+# Allocate these names in fixture order without consuming the business-data RNG.
+EXPANSION_NAMES = {
+    CustomerType.AGENT: (
+        "海岑科贸", "嘉衡渠道服务", "临浦恒声商贸", "拓帆设备销售", "云汀区域代理",
+        "格桐商业服务", "津穗机电贸易", "新洲汇达分销", "尚泽经贸", "岳栖设备经销",
+        "青湾启明科贸", "景越商贸", "宁川衡嘉渠道", "启岑科技贸易", "岚浦嘉序供应链",
+        "川海联信代理", "星槐商贸", "德澜渠道运营", "辰浦设备贸易", "望川云越经销",
+        "禾谷新程分销", "岳海科贸", "柏川明越贸易", "东湾泽远代理", "青栎科技分销",
+        "昱禾机电商行", "万汀商贸", "景澄数码经销", "泓桥渠道服务", "金澜区域分销",
+        "恒晟设备贸易", "澜港致新商贸", "栖云协盛经销", "启垣供应链服务", "桐海瑞联商贸",
+        "明峪机电经销", "松岸汇程代理", "沐辰科贸", "澄海维序商贸", "景原渠道服务",
+        "凌川致远分销", "禾星数码商贸", "望海启元贸易", "谷汀嘉合代理", "溪湾恒越经销",
+        "隽禾设备商贸", "朗域渠道运营", "昆澜合川商贸", "新棠设备分销", "南麓合序代理",
+    ),
+    CustomerType.PROJECT: (
+        "松岚园区运营中心", "棠溪智慧仓储项目", "星浦电子质检中心", "海岳机电装备园", "云屿环境监测站",
+        "锦澜教育实训中心", "沧麓材料检测中心", "江淮澄星研发中心", "竹湾社区服务中心", "临溪数据中心",
+        "长汀智能装备基地", "景峪物流调度中心", "澜溪图书馆", "清浦交付中心", "溪岭节能改造项目",
+        "沐河新材料产线", "云桐智慧园区", "滨岭实验教学中心", "千帆项目管理中心", "栖湖环境技术研究院",
+        "青岳智慧水务项目", "岳澜能源管理中心", "澄禾农产品加工基地", "临江科教协同中心", "星湾产品研发实验室",
+        "杉桥轨道实训基地", "青岑医疗器械验证中心", "宁澜物流园", "听松社区健康中心", "岚桥光学实验室",
+        "嘉浦冷链配送中心", "望江精密加工基地", "锦原公共实训中心", "东麓工业软件验证中心", "鸣沙园区信息中心",
+        "云岫数字档案馆", "松汀新能源试验场", "杉湾智慧教学项目", "丰栖工业设计中心", "景澜机械制造基地",
+    ),
+    CustomerType.CONSUMER: (
+        "陈予安", "周宁秋", "林知远", "许文秋", "何嘉宁", "梁承宇", "沈亦初", "宋若兰", "罗晓霁",
+        "唐可歆", "邵景禾", "顾新晴", "魏修远", "程意岚", "徐言蹊", "方海宁", "蒋舒桐", "邹景文",
+        "秦思澄", "乔亦舟", "苏乐妍", "叶维宁", "郁晨依", "贺其峰", "孟知予", "韩沐秋", "袁以澄",
+        "简芮宁", "丁润泽", "陆青庭", "温予晴", "姚远清", "邱怀瑾", "祝向晨", "潘予舟", "夏千语",
+        "范一川", "纪书言", "彭思衡", "郝雨禾", "霍知微", "龚子谦", "雷明汐", "戴宛秋", "白若棠",
+    ),
+}
 
 
 def _result(stage):
@@ -171,8 +204,10 @@ def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
     support_indices = set(rng.sample(active_indices, 15))  # five supported anchors + 15 = 20
     recent_indices = set(rng.sample(range(135), 15))       # 15 anchors + 15 = 30 recent logs
     owners = ["sales_a", "sales_b", "sales_c", "sales_d", "sales_e", "sales_f", "sales_g", "sales_h"]
+    names_by_type = {kind: iter(names) for kind, names in EXPANSION_NAMES.items()}
     for index, (kind, stage) in enumerate(specs):
         number = index + 16
+        name = next(names_by_type[kind])
         owner_id = owners[index % len(owners)]
         owner = session.get(User, owner_id)
         amount_range = {CustomerType.AGENT: (1000, 8000), CustomerType.PROJECT: (3000, 25000), CustomerType.CONSUMER: (20, 500)}[kind]
@@ -191,7 +226,7 @@ def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
         if session.get(Customer, customer_id) is not None:
             continue
         customer = Customer(
-            customer_id=customer_id, customer_name=f"虚构{kind.value}客户{number:03d}号",
+            customer_id=customer_id, customer_name=name,
             customer_type=kind, contact_name=f"测试联系人{number:03d}（虚构）",
             contact_info=f"199****{number:04d}", start_date=base_date - timedelta(days=offsets[0]),
             owner_id=owner_id, created_by_id=("marketing_b" if index % 11 == 0 else owner_id),

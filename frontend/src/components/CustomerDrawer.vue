@@ -204,7 +204,7 @@ function submitFollowup() {
 .priority-pill.high i { background: var(--warning); }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .section-heading h3 { margin: 0; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
-.edit-toggle { font-size: 14px; min-height: 32px; padding: 5px 9px; color: var(--text-body); background: var(--surface); border: 1px solid var(--border); }
+.edit-toggle { font-size: 14px; min-height: 32px; padding: 5px 9px; color: var(--text-body); background: var(--surface); border: 1px solid var(--border-strong); }
 .edit-toggle:hover:not(:disabled), .edit-toggle.selected { background: var(--surface-hover); border-color: var(--border-strong); }
 .edit-toggle:disabled { color: var(--text-muted); cursor: not-allowed; }
 .profile-section { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
@@ -220,17 +220,17 @@ function submitFollowup() {
 .tiny-avatar { display: inline-grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0; border-radius: 50%; background: var(--surface-subtle); color: var(--text-muted); border: 1px solid var(--border); font-size: 12px; }
 .profile-grid dd.overdue { color: var(--danger); }
 .overdue-note { display: block; font-size: 12px; line-height: 18px; }
-.remark-block { margin-top: 12px; font-size: 14px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 10px 12px; border-radius: 6px; }
+.remark-block { margin-top: 12px; font-size: 14px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 10px 12px; border-radius: var(--radius); }
 .remark-block > span { color: var(--text-muted); font-size: 12px; }
 .remark-block p { line-height: 1.6; margin: 4px 0 0; color: var(--text-body); white-space: pre-wrap; }
-.support-callout { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; margin-top: 12px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 6px; color: var(--text-body); }
+.support-callout { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; margin-top: 12px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-body); }
 .support-callout > svg { margin-top: 1px; flex-shrink: 0; color: var(--warning); }
 .support-callout strong { font-size: 14px; font-weight: 600; }
 .support-callout span { font-size: 12px; margin-left: 10px; color: var(--text-muted); }
 .support-callout p { margin: 4px 0 0; font-size: 14px; line-height: 1.6; color: var(--text-body); white-space: pre-wrap; }
 .timeline-section { padding-top: 16px; }
 .count-pill { font-size: 12px; font-weight: 400; color: var(--text-muted); padding: 0; }
-.quick-followup { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; margin-bottom: 20px; }
+.quick-followup { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 20px; }
 .quick-followup.disabled { background: var(--surface-subtle); }
 .quick-followup-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; background: var(--surface-subtle); border: 0; padding: 9px 12px; font-family: inherit; font-size: 14px; font-weight: 500; color: var(--text-body); cursor: pointer; }
 .quick-followup-toggle > span { display: flex; align-items: center; gap: 7px; }
@@ -242,7 +242,7 @@ function submitFollowup() {
 .two-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .field label { font-size: 14px; line-height: 20px; color: var(--text-body); font-weight: 500; }
-.field input, .field textarea, .field select { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; background: var(--surface); outline: none; line-height: 22px; color: var(--text-body); min-height: 34px; font-variant-numeric: tabular-nums; }
+.field input, .field textarea, .field select { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; border: 1px solid var(--border-strong); border-radius: var(--control-radius); padding: 5px 9px; background: var(--surface); outline: none; line-height: 22px; color: var(--text-body); min-height: 34px; font-variant-numeric: tabular-nums; }
 .field textarea { resize: vertical; min-height: 76px; }
 .field input:focus, .field textarea:focus, .field select:focus { border-color: var(--brand); outline: 2px solid var(--brand-subtle); outline-offset: 0; }
 .field input::placeholder, .field textarea::placeholder { color: var(--text-faint); }

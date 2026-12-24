@@ -19,11 +19,20 @@ async (page) => {
       const rectangle = element.getBoundingClientRect()
       return { width: rectangle.width, height: rectangle.height, top: rectangle.top }
     })
-    const surfaces = [...document.querySelectorAll('.filter-panel, .kpi-grid, .kpi-card, .data-panel')]
+    const surfaces = [...document.querySelectorAll('.kpi-grid, .customer-workspace')]
     return {
       sidebar: size('.sidebar').width,
       topbar: size('.topbar').height,
       canvas: getComputedStyle(document.body).backgroundColor,
+      sidebarSurface: style('.sidebar').backgroundColor,
+      topbarSurface: style('.topbar').backgroundColor,
+      headingSurface: style('.customer-table th').backgroundColor,
+      panelBorder: style('.customer-workspace').borderTopColor,
+      accountBorder: style('.topbar-actions').borderTopColor,
+      accountRadius: parseFloat(style('.topbar-actions').borderTopLeftRadius),
+      primaryBackground: style('.toolbar-actions .btn-primary').backgroundColor,
+      directoryActive: { background: style('.tree-child.active').backgroundColor, color: style('.tree-child.active').color },
+      groupLabelColor: style('.nav-group-title').color,
       brand: getComputedStyle(document.documentElement).getPropertyValue('--brand').trim().toLowerCase(),
       cards,
       metricIcons: document.querySelectorAll('.kpi-card .kpi-icon').length,
@@ -44,7 +53,12 @@ async (page) => {
   })
   check(desktop.sidebar >= 228 && desktop.sidebar <= 240, 'Sidebar width is 228–240px')
   check(near(desktop.topbar, 52), 'Topbar height is 52px')
-  check(desktop.brand === '#1d4ed8', 'Business blue token is defined')
+  check(desktop.brand === '#6a1b9a' && desktop.primaryBackground === 'rgb(106, 27, 154)', 'Primary action uses TsingWin purple')
+  check(desktop.canvas === 'rgb(246, 244, 250)' && desktop.headingSurface === 'rgb(250, 248, 252)', 'Canvas and table heading use the TsingWin surface colors')
+  check(desktop.sidebarSurface === 'rgb(255, 255, 255)' && desktop.topbarSurface === 'rgb(255, 255, 255)', 'Sidebar and top bar use white surfaces')
+  check(desktop.panelBorder === 'rgb(234, 230, 242)' && desktop.accountBorder === 'rgb(226, 220, 235)' && desktop.accountRadius > 16, 'Panels and account capsule use the TsingWin borders')
+  check(desktop.directoryActive.background === 'rgb(243, 232, 255)' && desktop.directoryActive.color === 'rgb(106, 27, 154)', 'Selected directory item uses soft purple')
+  check(desktop.groupLabelColor === 'rgb(140, 130, 160)' && await page.locator('.sidebar-brand').getByText('TsingWin', { exact: true }).isVisible(), 'Sidebar displays the TsingWin brand and purple-gray group labels')
   check(desktop.cards.length === 4 && desktop.cards.every(card => near(card.top, desktop.cards[0].top) && near(card.width, desktop.cards[0].width) && card.height <= 90), 'KPI is a compact equal-width metric strip')
   check(desktop.metricIcons === 0, 'KPI has no decorative icon blocks')
   check(desktop.rows.length > 0 && desktop.rows.every(height => height >= 42 && height <= 45), 'Customer rows are 42–44px')
@@ -52,7 +66,7 @@ async (page) => {
   check(desktop.headerSize === '12px' && desktop.bodySize === '14px', 'Table has 12px headers and 14px body text')
   check(desktop.numeric && desktop.amountsRight && desktop.datesRight, 'Numeric columns use tabular figures and right alignment')
   check(desktop.primary.length === 1 && desktop.primary[0] === '新建客户', 'Only the create action is a solid primary button')
-  check(desktop.surfaces.every(surface => surface.radius <= 8 && surface.shadow === 'none'), 'Surfaces use restrained radii and borders')
+  check(desktop.surfaces.every(surface => surface.radius >= 8 && surface.radius <= 10 && surface.shadow === 'none'), 'Panel corners are 8–10px without shadows')
   check(desktop.gradients === 0 && desktop.backdrop === 0, 'No gradient or glass decoration')
   check(desktop.content <= desktop.viewport, 'Desktop document does not overflow horizontally')
   check(await page.getByRole('tablist').count() === 0, 'Customer types appear only in the sidebar')
@@ -101,13 +115,48 @@ async (page) => {
   check(drawer.backdrop === 'none' && drawer.radii.every(radius => radius <= 8), 'Drawer has no glass backdrop or oversized containers')
   await page.getByRole('button', { name: '关闭客户详情', exact: true }).click()
 
+  const checkPrimaryNav = async label => {
+    const style = await page.getByRole('button', { name: label, exact: true }).evaluate(element => {
+      const button = getComputedStyle(element)
+      return { background: button.backgroundColor, color: button.color, radius: button.borderTopLeftRadius }
+    })
+    check(style.background === 'rgb(106, 27, 154)' && style.color === 'rgb(255, 255, 255)' && style.radius === '8px', `${label} uses the solid purple selected state`)
+  }
+  await page.getByRole('button', { name: '逾期未跟进', exact: true }).click()
+  await page.getByRole('heading', { name: '逾期未跟进', exact: true }).hover()
+  await page.waitForFunction(() => {
+    const selected = document.querySelector('.sidebar [aria-current="page"]')
+    return selected && getComputedStyle(selected).backgroundColor === 'rgb(106, 27, 154)'
+  })
+  await checkPrimaryNav('逾期未跟进')
+  const overdueBadge = page.getByTestId('sidebar-count-overdue')
+  if (Number(await overdueBadge.innerText()) > 0) {
+    check(await overdueBadge.evaluate(el => getComputedStyle(el).color) === 'rgb(220, 38, 38)', 'The selected overdue badge retains its red signal')
+  }
+
   await page.getByRole('button', { name: '数据看板', exact: true }).click()
   await page.locator('[data-testid="stage-funnel"] canvas').waitFor()
   await page.locator('[data-testid="owner-performance"] canvas').waitFor()
+  await page.waitForFunction(() => ['stage-funnel', 'owner-performance'].every(testId => {
+    const canvas = document.querySelector(`[data-testid="${testId}"] canvas`)
+    if (!canvas) return false
+    const sample = document.createElement('canvas')
+    sample.width = canvas.width
+    sample.height = canvas.height
+    const context = sample.getContext('2d', { willReadFrequently: true })
+    context.drawImage(canvas, 0, 0)
+    const pixels = context.getImageData(0, 0, sample.width, sample.height).data
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] === 106 && pixels[i + 1] === 27 && pixels[i + 2] === 154 && pixels[i + 3] === 255) return true
+    }
+    return false
+  }))
   await page.getByRole('button', { name: '审计日志', exact: true }).click()
   await page.locator('.audit-table tbody tr').first().waitFor()
   const audit = await page.locator('.audit-table').evaluate(element => ({ header: getComputedStyle(element.querySelector('th')).fontSize, body: getComputedStyle(element.querySelector('td')).fontSize }))
   check(audit.header === '12px' && audit.body === '14px', 'Audit table uses the same text hierarchy')
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  check(await page.locator('.audit-panel .table-scroll').evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'Audit columns fit at 1280px')
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: '打开导航', exact: true }).click()

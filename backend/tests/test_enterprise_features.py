@@ -89,7 +89,7 @@ def test_audit_export_rejects_non_admin(client, auth, role):
 def test_audit_export_filters_keyword_source_and_includes_diff(client, db, auth):
     response = client.patch("/api/customers/cust-001", headers=auth("sales_a"), json={"stage": "合作细节"})
     assert response.status_code == 200
-    rows = csv_rows(client.get("/api/audit-logs/export?source=web&action=update_customer&keyword=华东示例代理商&limit=1", headers=auth("ceo")))
+    rows = csv_rows(client.get("/api/audit-logs/export?source=web&action=update_customer&keyword=华东启航代理商&limit=1", headers=auth("ceo")))
     assert rows and all(row["来源"] == "web" and row["操作"] == "update_customer" for row in rows)
     assert any("阶段" in row["变更明细"] and "合作细节" in row["变更明细"] for row in rows)
 
@@ -99,15 +99,15 @@ def test_customer_edit_and_ai_followup_record_true_diffs(client, db, auth):
     old_stage = customer.stage.value
     response = client.patch("/api/customers/cust-001", headers=auth("sales_a"), json={"stage": "合作细节", "estimated_amount": "99.25"})
     assert response.status_code == 200
-    logs = client.get("/api/audit-logs?keyword=华东示例代理商&action=update_customer", headers=auth("ceo")).json()["items"]
+    logs = client.get("/api/audit-logs?keyword=华东启航代理商&action=update_customer", headers=auth("ceo")).json()["items"]
     diff = {item["field"]: item for item in logs[0]["changes"]}
     assert diff["stage"]["old"] == old_stage and diff["stage"]["new"] == "合作细节"
     assert diff["estimated_amount"]["new"] == "99.25"
-    admin = client.get("/api/audit-logs?keyword=华东示例代理商&action=update_customer", headers=auth("sysadmin")).json()["items"][0]
+    admin = client.get("/api/audit-logs?keyword=华东启航代理商&action=update_customer", headers=auth("sysadmin")).json()["items"][0]
     assert next(item for item in admin["changes"] if item["field"] == "estimated_amount")["new"] == "权限受限"
     response = client.post("/api/customers/cust-001/followups", headers={**auth("sales_a"), "X-Client-Source": "ai_skill"}, json={"content": "推进新阶段", "followup_method": "电话", "result": "实质性洽谈", "stage_after": "成交", "next_followup_at": "2027-03-01"})
     assert response.status_code == 201, response.text
-    item = client.get("/api/audit-logs?action=add_followup&source=ai_skill&keyword=华东示例代理商", headers=auth("ceo")).json()["items"][0]
+    item = client.get("/api/audit-logs?action=add_followup&source=ai_skill&keyword=华东启航代理商", headers=auth("ceo")).json()["items"][0]
     diff = {entry["field"]: entry for entry in item["changes"]}
     assert diff["stage"]["old"] == "合作细节" and diff["stage"]["new"] == "成交"
     assert diff["next_followup_at"]["new"] == "2027-03-01"

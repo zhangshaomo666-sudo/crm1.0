@@ -27,8 +27,8 @@ async (page) => {
   check(await page.getByText('权限受限', { exact: true }).count() === 1, 'Presales amount hidden')
   check(await page.getByRole('button', { name: '新建客户', exact: true }).isDisabled(), 'Presales create denied')
   check((await page.locator('.amount-cell').allTextContents()).every(value => value === '--'), 'Presales row amount hidden')
-  await page.getByRole('row', { name: '查看 华东示例代理商', exact: true }).click()
-  await page.getByRole('heading', { name: '华东示例代理商', exact: true }).waitFor()
+  await page.getByRole('row', { name: '查看 华东启航代理商', exact: true }).click()
+  await page.getByRole('heading', { name: '华东启航代理商', exact: true }).waitFor()
   check(await page.getByRole('button', { name: '只读', exact: true }).first().isDisabled(), 'Presales edit denied')
   check(await page.getByText('技术反馈', { exact: true }).count() > 0, 'Technical feedback available')
   return { salesScope: baseline.total, projectFilter: projects.total, overdueCount: overdue.total, presalesScope: support.total, amountHidden: true, profileReadOnly: true }

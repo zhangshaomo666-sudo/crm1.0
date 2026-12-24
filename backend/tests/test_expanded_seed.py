@@ -5,6 +5,7 @@ from datetime import timedelta
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -47,7 +48,9 @@ def test_expanded_seed_exact_counts_distribution_and_masked_uniqueness(db):
     added = [row for row in customers if int(row.customer_id[-3:]) > 15]
     assert len({row.customer_name for row in added}) == 135
     assert len({row.contact_info for row in added}) == 135
-    assert all("虚构" in row.customer_name and "****" in row.contact_info for row in added)
+    assert len({row.customer_name for row in customers}) == 150
+    assert all("****" in row.contact_info for row in customers)
+    assert all(not re.search(r"脱敏样本|虚构|示例|\d+号", row.customer_name) for row in customers)
     assert all(BASE_DATE - timedelta(days=60) <= log.followup_date.date() <= BASE_DATE for log in logs)
     assert 25 <= sum(log.followup_date.date() >= BASE_DATE - timedelta(days=7) for log in logs) <= 35
     assert sum(row.need_support for row in customers) == 20
