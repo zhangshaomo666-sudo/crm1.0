@@ -32,7 +32,7 @@ def parse_bool(value: str) -> bool:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = JsonArgumentParser(description="CRM 查询与追加跟进；stdout 输出结构化 JSON")
+    parser = JsonArgumentParser(description="CRM 查询与受控写入；stdout 输出结构化 JSON")
     parser.add_argument("--user-id", default=argparse.SUPPRESS, help="演示账号；默认 CRM_DEMO_USER_ID")
     commands = parser.add_subparsers(dest="tool", required=True)
 
@@ -75,6 +75,12 @@ def build_parser() -> argparse.ArgumentParser:
     followup.add_argument("--result", required=True)
     followup.add_argument("--stage", dest="stage_after")
     followup.add_argument("--next-date", dest="next_followup_at")
+    create = command("create-customer", "查重后新建客户档案")
+    create.add_argument("--data", required=True, dest="customer", type=json.loads)
+    create.add_argument("--confirm", action="store_true", required=True)
+    edit = command("update-customer", "按 ID 编辑白名单字段")
+    edit.add_argument("--customer-id", required=True)
+    edit.add_argument("--data", required=True, dest="changes", type=json.loads)
     return parser
 
 

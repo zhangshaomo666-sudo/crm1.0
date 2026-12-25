@@ -8,6 +8,7 @@ import json
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from backend.core.clock import normalize_utc
 from backend.core.errors import ForbiddenError, ValidationError
 from backend.core.rbac import can_view_audit_logs
 from backend.models import AuditLog, Customer, Role, User
@@ -61,6 +62,7 @@ def record_audit(
         source=source, action=action, target_type="customer",
         target_id=customer.customer_id, target_name=customer.customer_name,
         summary=summary, changes_json=json.dumps(changes or [], ensure_ascii=False, default=json_value),
+        switch_token_id=session.info.get("switch_token_id") if source == "ai_skill" else None,
     ))
 
 
@@ -87,6 +89,11 @@ def serialize_audit(record: AuditLog, actor: User) -> dict:
     fields = ("id", "created_at", "actor_id", "actor_name", "source", "action",
               "target_type", "target_id", "target_name", "summary")
     result = {name: getattr(record, name) for name in fields}
+    if record.switch_token_id is not None:
+        result["switch_token_id"] = record.switch_token_id
+    if record.target_type == "demo_switch_token":
+        result["authentication_method"] = "demo-switch-pin"
+        result["target_user_id"] = record.actor_id
     try:
         changes = json.loads(record.changes_json or "[]")
         if not isinstance(changes, list):
@@ -105,10 +112,22 @@ def serialize_audit(record: AuditLog, actor: User) -> dict:
 def list_audit_logs(
     session: Session, actor: User, *, offset: int = 0, limit: int = 20,
     source: str | None = None, action: str | None = None, keyword: str | None = None,
+    created_from: datetime | None = None, created_to: datetime | None = None,
 ) -> dict:
     statement = audit_statement(session, actor, source=source, action=action, keyword=keyword)
     if offset < 0 or not 1 <= limit <= 200:
         raise ValidationError("offset 不能小于 0，limit 必须在 1 到 200 之间")
+    try:
+        start = normalize_utc(created_from) if created_from is not None else None
+        end = normalize_utc(created_to) if created_to is not None else None
+    except OverflowError as exc:
+        raise ValidationError("审计时间超出 UTC 支持范围") from exc
+    if start is not None and end is not None and start > end:
+        raise ValidationError("审计开始时间不能晚于结束时间")
+    if start is not None:
+        statement = statement.where(AuditLog.created_at >= start)
+    if end is not None:
+        statement = statement.where(AuditLog.created_at <= end)
     total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
     records = session.scalars(statement.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).offset(offset).limit(limit)).all()
     return {"items": [serialize_audit(record, actor) for record in records],

@@ -43,6 +43,9 @@ class CustomerStage(str, Enum):
     LOST = "流失"
 
 
+TERMINAL_STAGES = (CustomerStage.WON, CustomerStage.ON_HOLD, CustomerStage.LOST)
+
+
 class Priority(str, Enum):
     HIGH = "高"
     MEDIUM = "中"

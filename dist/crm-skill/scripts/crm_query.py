@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CRM query and controlled follow-up client. Python 3.9+; standard library only."""
+"""CRM query and controlled write client. Python 3.9+; standard library only."""
 
 import argparse
 from datetime import date, datetime, time, timedelta, timezone
@@ -9,14 +9,23 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import socket
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID
 
 
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+CUSTOMER_FIELDS = {
+    "customer_name", "customer_type", "contact_name", "contact_info", "source_channel",
+    "stage", "priority", "start_date", "estimated_amount", "need_support",
+    "support_detail", "support_assignee_id", "next_followup_at", "remark",
+}
+CREATE_REQUIRED = {"customer_name", "customer_type", "contact_name", "contact_info", "source_channel"}
+WRITE_UNCONFIRMED = "写入结果未确认，请先查询客户档案或跟进记录，避免重复提交"
 SCOPES = {
     "decision_maker": "全公司客户",
     "company_leader": "全公司客户",
@@ -36,7 +45,7 @@ class QueryError(Exception):
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise QueryError("INVALID_ARGUMENT", message)
+        raise QueryError("INVALID_ARGUMENT", re.sub(r"tok_[A-Za-z0-9_-]+", "[令牌已隐藏]", message))
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -61,11 +70,12 @@ def boolean(value):
 
 
 def make_parser():
-    parser = Parser(description="通过 HTTP 查询和追加权限内客户跟进，输出一个 JSON 对象")
+    parser = Parser(description="通过 HTTP 查询客户、跟进和审计日志，或受控写入客户与跟进")
 
     def common(target):
         target.add_argument("--user-id", default=argparse.SUPPRESS,
                             help="演示用户 ID；默认环境变量 CRM_USER_ID，未配置时 sales_a")
+        target.add_argument("--switch-token", default=argparse.SUPPRESS, help="当前操作的 CRM 短时切换令牌")
         target.add_argument("--timeout", type=float, default=argparse.SUPPRESS,
                             help="单次 HTTP 超时秒数，默认 10，范围 1–120")
 
@@ -103,6 +113,13 @@ def make_parser():
     pipeline.add_argument("--dimension", choices=["owner", "stage", "type"], default="stage")
     pipeline.add_argument("--start-date", help="UTC 日期 YYYY-MM-DD，包含当日")
     pipeline.add_argument("--end-date", help="UTC 日期 YYYY-MM-DD，包含当日")
+    audit = command("audit-logs", "只读查询授权范围内的客户审计日志", True)
+    audit.add_argument("--days", type=integer_between(1, 3650), help="最近 N 个 UTC 自然日，含当天")
+    audit.add_argument("--start-date", help="UTC 开始日期 YYYY-MM-DD，与 --end-date 同用")
+    audit.add_argument("--end-date", help="UTC 结束日期 YYYY-MM-DD，包含当日")
+    audit.add_argument("--source", choices=["web", "ai_skill"])
+    audit.add_argument("--action", help="操作类型，如 update_customer")
+    audit.add_argument("--keyword", help="匹配操作人、客户名称或摘要")
     followup = command("add-followup", "追加跟进，仅支持内容、方式、结果及阶段/下次日期")
     selector = followup.add_mutually_exclusive_group(required=True)
     selector.add_argument("--customer-id")
@@ -114,6 +131,12 @@ def make_parser():
                           choices=["有意向", "实质性洽谈", "需再跟进", "暂无意向", "成交", "搁置", "流失"])
     followup.add_argument("--stage", dest="stage_after", choices=["初次接触", "需求沟通", "方案报价", "谈判跟进", "合作细节", "成交", "搁置", "流失"])
     followup.add_argument("--next-date", dest="next_followup_at", help="下次跟进日期 YYYY-MM-DD")
+    create = command("create-customer", "查重后新建客户档案")
+    create.add_argument("--data", required=True, help="使用 API 字段名的 JSON 对象")
+    create.add_argument("--confirm", action="store_true", required=True, help="显式确认创建")
+    edit = command("update-customer", "按 ID 编辑客户白名单字段")
+    edit.add_argument("--customer-id", required=True)
+    edit.add_argument("--data", required=True, help="只传需要更新的白名单字段 JSON 对象")
     return parser
 
 
@@ -151,10 +174,13 @@ def resolve_base_url():
 
 
 class Client:
-    def __init__(self, base_url, user_id, timeout):
+    def __init__(self, base_url, user_id, timeout, switch_token=None):
         self.base_url = validate_base_url(base_url)
         self.user_id = user_id
         self.timeout = timeout
+        self.switch_token = switch_token
+        self.authentication_mode = None
+        self.switch_token_id = None
         self.opener = build_opener(NoRedirect())
         self.now = datetime.now(timezone.utc)
         self.time_source = "client_clock"
@@ -163,35 +189,70 @@ class Client:
         return self.request(path, parameters)
 
     def add_followup(self, customer_id, payload):
-        # The only write URL is constructed here; no arbitrary methods or paths.
         response = self.request("/api/customers/" + quote(customer_id, safe="") + "/followups", body=payload)
         if (not isinstance(response.get("log_id"), str) or not response["log_id"].strip()
                 or response.get("customer_id") != customer_id
                 or response.get("operator_id") != self.user_id
                 or any(response.get(key) != value for key, value in payload.items())):
-            raise QueryError("INVALID_RESPONSE", "写入结果未确认，请先查询客户跟进记录，避免重复提交")
+            raise QueryError("INVALID_RESPONSE", WRITE_UNCONFIRMED)
         return response
 
-    def request(self, path, parameters=None, body=None):
+    def create_customer(self, payload, *, confirmed):
+        if not confirmed:
+            raise QueryError("INVALID_ARGUMENT", "新建客户必须显式确认")
+        matches = self.get("/api/customers/check-duplicate", {
+            "name": payload["customer_name"], "phone": payload["contact_info"],
+        })
+        if not isinstance(matches.get("items"), list) or type(matches.get("has_hidden_match")) is not bool:
+            raise QueryError("INVALID_RESPONSE", "查重结果未确认，无法新建")
+        if matches["items"] or matches["has_hidden_match"]:
+            raise QueryError("DUPLICATE_CUSTOMER", "检测到重复客户名称或联系方式，请核对现有档案")
+        response = self.request("/api/customers", body=payload, confirmed=True)
+        return self.confirm_customer(response, "create_customer", payload)
+
+    def update_customer(self, customer_id, payload):
+        path = "/api/customers/" + quote(customer_id, safe="")
+        response = self.request(path, body=payload, method="PATCH", expected_status=200)
+        return self.confirm_customer(response, "update_customer", payload, customer_id)
+
+    def confirm_customer(self, response, action, payload, customer_id=None):
+        returned_id = response.get("customer_id")
+        receipt = {"action": action, "customer_id": returned_id, "actor_id": self.user_id, "fields": sorted(payload)}
+        if (not isinstance(returned_id, str) or not returned_id.strip()
+                or (customer_id is not None and returned_id != customer_id)
+                or response.get("write_confirmation") != receipt
+                or (action == "create_customer" and (
+                    response.get("created_by_id") != self.user_id
+                    or response.get("owner_id") != (payload.get("owner_id") or self.user_id)
+                    or response.get("customer_name") != payload["customer_name"]
+                ))):
+            raise QueryError("INVALID_RESPONSE", WRITE_UNCONFIRMED)
+        return response
+
+    def request(self, path, parameters=None, body=None, *, method=None, expected_status=201, confirmed=False):
         query = urlencode({key: value for key, value in (parameters or {}).items() if value is not None})
         url = self.base_url + path + (("?" + query) if query else "")
         headers = {"Accept": "application/json", "X-User-Id": self.user_id, "X-Client-Source": "ai_skill"}
+        if self.switch_token is not None:
+            headers["X-Demo-Switch-Token"] = self.switch_token
         data = None
         if body is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        request = Request(url, data=data, headers=headers, method="POST" if body is not None else "GET")
+        if confirmed:
+            headers["X-Confirm-Create"] = "true"
+        request = Request(url, data=data, headers=headers, method=method or ("POST" if body is not None else "GET"))
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
-                if body is not None and response.status != 201:
-                    raise QueryError("INVALID_RESPONSE", "写入结果未确认，请先查询客户跟进记录，避免重复提交")
+                if body is not None and response.status != expected_status:
+                    raise QueryError("INVALID_RESPONSE", WRITE_UNCONFIRMED)
                 content_type = response.headers.get_content_type()
                 if content_type != "application/json" and not content_type.endswith("+json"):
-                    message = "写入结果未确认，请先查询客户跟进记录，避免重复提交" if body is not None else "后端未返回 JSON，检查 API 地址或代理配置"
+                    message = WRITE_UNCONFIRMED if body is not None else "后端未返回 JSON，检查 API 地址或代理配置"
                     raise QueryError("INVALID_RESPONSE", message)
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
                 if len(raw) > MAX_RESPONSE_BYTES:
-                    raise QueryError("INVALID_RESPONSE", "后端响应过大，请缩小查询范围或分页")
+                    raise QueryError("INVALID_RESPONSE", WRITE_UNCONFIRMED if body is not None else "后端响应过大，请缩小查询范围或分页")
                 if response.headers.get("Date"):
                     try:
                         server_time = parsedate_to_datetime(response.headers["Date"])
@@ -201,30 +262,33 @@ class Client:
                         pass
                 result = json.loads(raw.decode("utf-8"))
                 if not isinstance(result, dict):
-                    raise QueryError("INVALID_RESPONSE", "后端响应格式不正确")
+                    raise QueryError("INVALID_RESPONSE", WRITE_UNCONFIRMED if body is not None else "后端响应格式不正确")
+                if path == "/api/me":
+                    self.authentication_mode = response.headers.get("X-CRM-AI-Auth")
+                    self.switch_token_id = response.headers.get("X-Demo-Switch-Token-Id")
                 return result
         except HTTPError as exc:
             if 300 <= exc.code < 400:
                 raise QueryError("REDIRECT_REFUSED", "API 返回重定向，请直接配置最终后端地址") from exc
-            code = {401: "AUTHENTICATION_REQUIRED", 403: "FORBIDDEN", 404: "NOT_FOUND",
+            code = {401: "AUTHENTICATION_REQUIRED", 403: "FORBIDDEN", 404: "NOT_FOUND", 409: "DUPLICATE_CUSTOMER",
                     422: "INVALID_ARGUMENT"}.get(exc.code, "HTTP_ERROR")
             if body is not None and exc.code >= 500:
-                raise QueryError("HTTP_ERROR", "写入结果未确认，请先查询客户跟进记录，避免重复提交") from exc
+                raise QueryError("HTTP_ERROR", WRITE_UNCONFIRMED) from exc
             message = "HTTP %s" % exc.code
             try:
                 detail = json.loads(exc.read(MAX_RESPONSE_BYTES).decode("utf-8")).get("detail")
                 if isinstance(detail, str):
-                    message = detail
+                    message = detail.replace(self.switch_token, "[令牌已隐藏]") if self.switch_token else detail
             except (ValueError, AttributeError, UnicodeError):
                 pass
             if exc.code == 404:
                 message = "未找到可见记录或 API 路径不存在"
             raise QueryError(code, message) from exc
         except (URLError, TimeoutError, socket.timeout, ConnectionError, OSError, HTTPException) as exc:
-            message = "写入结果未确认，请先查询客户跟进记录，避免重复提交" if body is not None else "无法连接 CRM 后端或请求超时，请检查地址、网络及后端服务"
+            message = WRITE_UNCONFIRMED if body is not None else "无法连接 CRM 后端或请求超时，请检查地址、网络及后端服务"
             raise QueryError("NETWORK_ERROR", message) from exc
         except (json.JSONDecodeError, UnicodeError) as exc:
-            message = "写入结果未确认，请先查询客户跟进记录，避免重复提交" if body is not None else "后端返回的 JSON 无法解析"
+            message = WRITE_UNCONFIRMED if body is not None else "后端返回的 JSON 无法解析"
             raise QueryError("INVALID_RESPONSE", message) from exc
 
 
@@ -232,7 +296,7 @@ def iso_time(value):
     return value.isoformat().replace("+00:00", "Z")
 
 
-def pipeline_period(args):
+def date_range(args):
     if (args.start_date is None) != (args.end_date is None):
         raise QueryError("INVALID_ARGUMENT", "start-date 与 end-date 必须同时提供")
     if args.start_date is None:
@@ -265,8 +329,41 @@ def customer_by_name(client, name):
     return matches[0]["customer_id"]
 
 
+def customer_payload(raw, *, create):
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise QueryError("INVALID_ARGUMENT", "--data 必须是 JSON 对象") from exc
+    if not isinstance(data, dict) or not data:
+        raise QueryError("INVALID_ARGUMENT", "--data 必须是非空 JSON 对象")
+    allowed = CUSTOMER_FIELDS | ({"owner_id"} if create else set())
+    if data.keys() - allowed:
+        raise QueryError("INVALID_ARGUMENT", "--data 包含白名单以外的字段")
+    if create and any(not isinstance(data.get(key), str) or not data[key].strip() for key in CREATE_REQUIRED):
+        raise QueryError("INVALID_ARGUMENT", "新建客户须提供名称、类型、联系人、联系方式及来源")
+    return {key: value.strip() if isinstance(value, str) else value for key, value in data.items()}
+
+
 def execute(client, args):
     now = client.now
+    if args.command == "audit-logs":
+        period = date_range(args)
+        if args.days is not None:
+            today = now.date()
+            period = (today - timedelta(days=args.days - 1), today)
+        filters = {"source": args.source, "action": args.action, "keyword": args.keyword,
+                   "limit": args.limit, "offset": args.offset}
+        if period is not None:
+            start, end = period
+            filters["created_from"] = iso_time(datetime.combine(start, time.min, timezone.utc))
+            filters["created_to"] = iso_time(datetime.combine(end, time.max, timezone.utc))
+        data = client.get("/api/audit-logs", filters)
+        data["date_range"] = {"start": period[0].isoformat(), "end": period[1].isoformat()} if period else None
+        return data
+    if args.command == "create-customer":
+        return client.create_customer(args.payload, confirmed=args.confirm)
+    if args.command == "update-customer":
+        return client.update_customer(args.customer_id, args.payload)
     if args.command == "add-followup":
         customer_id = args.customer_id or customer_by_name(client, args.customer_name)
         payload = {"content": args.content.strip(), "followup_method": args.followup_method, "result": args.result}
@@ -287,7 +384,7 @@ def execute(client, args):
         return data
     if args.command == "get_pipeline_summary":
         filters, period = {}, None
-        parsed_period = pipeline_period(args)
+        parsed_period = date_range(args)
         if parsed_period is not None:
             start, end = parsed_period
             period = {"start": start.isoformat(), "end": end.isoformat()}
@@ -326,8 +423,16 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
     try:
         args = make_parser().parse_args(argv)
-        if args.command == "get_pipeline_summary":
-            pipeline_period(args)
+        if args.command in {"create-customer", "update-customer"}:
+            args.payload = customer_payload(args.data, create=args.command == "create-customer")
+        if args.command == "update-customer":
+            args.customer_id = args.customer_id.strip()
+            if not 1 <= len(args.customer_id) <= 36:
+                raise QueryError("INVALID_ARGUMENT", "客户 ID 必须为 1–36 个字符")
+        if args.command in {"get_pipeline_summary", "audit-logs"}:
+            period = date_range(args)
+            if args.command == "audit-logs" and args.days is not None and period is not None:
+                raise QueryError("INVALID_ARGUMENT", "--days 不能与 --start-date / --end-date 同用")
         if args.command in {"get_customer_detail", "add-followup"}:
             selected = args.customer_id if args.customer_id is not None else args.customer_name
             if not selected or not selected.strip():
@@ -345,17 +450,35 @@ def main(argv=None):
             raise QueryError("AUTHENTICATION_REQUIRED", "请通过 --user-id 或 CRM_USER_ID 配置演示身份")
         if len(user_id) > 36 or not user_id.isascii() or any(ord(char) < 33 for char in user_id):
             raise QueryError("INVALID_ARGUMENT", "演示用户 ID 必须为 1–36 个无空白 ASCII 字符")
+        switch_token = getattr(args, "switch_token", os.environ.get("CRM_SWITCH_TOKEN") or None)
+        if user_id != "sales_a" and not switch_token:
+            raise QueryError("FORBIDDEN", "非默认 AI 身份需要通过 --switch-token 提供有效的短时切换令牌")
+        if switch_token is not None and not re.fullmatch(r"tok_[A-Za-z0-9_-]{43}", switch_token):
+            raise QueryError("FORBIDDEN", "短时切换令牌格式无效")
         timeout = getattr(args, "timeout", 10.0)
         if not math.isfinite(timeout) or not 1 <= timeout <= 120:
             raise QueryError("INVALID_ARGUMENT", "timeout 必须在 1 到 120 秒之间")
-        client = Client(resolve_base_url(), user_id, timeout)
+        client = Client(resolve_base_url(), user_id, timeout, switch_token)
         actor = client.get("/api/me")
         if actor.get("user_id") != user_id or actor.get("role") not in SCOPES:
             raise QueryError("INVALID_RESPONSE", "后端返回的身份与当前请求不一致")
+        authentication = {"method": "default"}
+        if client.authentication_mode == "switch_token":
+            try:
+                token_id = str(UUID(client.switch_token_id))
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise QueryError("INVALID_RESPONSE", "后端未返回有效的切换令牌编号") from exc
+            authentication = {"method": "switch_token", "token_id": token_id}
+        elif user_id != "sales_a" and client.authentication_mode != "default":
+            raise QueryError("FORBIDDEN", "后端未确认短时令牌切换")
         context = {"user_id": user_id, "name": actor.get("name"), "role": actor["role"],
                    "scope": SCOPES[actor["role"]], "as_of_date": client.now.date().isoformat(),
-                   "timezone": "UTC", "time_source": client.time_source}
+                   "timezone": "UTC", "time_source": client.time_source, "authentication": authentication}
+        if args.command == "create-customer" and actor["role"] not in {"company_leader", "department_manager", "salesperson"}:
+            raise QueryError("FORBIDDEN", "当前角色不能通过 AI 新建客户")
         data = execute(client, args)
+        if args.command == "audit-logs":
+            context["scope"] = "客户审计日志（字段按后端权限返回）"
         result = {"ok": True, "context": context, "data": data}
     except QueryError as exc:
         result = {"ok": False, "error": {"code": exc.code, "message": str(exc)}}

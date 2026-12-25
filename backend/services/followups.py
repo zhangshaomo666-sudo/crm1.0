@@ -24,11 +24,11 @@ def add_followup(
     source: str = "web",
 ) -> dict:
     validate_source(source)
+    if source == "ai_skill" and actor.role == Role.PRESALES_SUPPORT:
+        raise ForbiddenError("售前支持不能通过 AI 写入跟进，请在 Web 端提交技术反馈")
     customer = require_customer(session, actor, customer_id)
     require_followup_permission(actor, customer)
     if source == "ai_skill":
-        if actor.role == Role.PRESALES_SUPPORT:
-            raise ForbiddenError("售前支持不能通过 AI 写入跟进，请在 Web 端提交技术反馈")
         allowed = {"followup_method", "content", "result", "stage_after", "next_followup_at"}
         if payload.model_fields_set - allowed:
             raise ValidationError("AI 跟进仅允许内容、方式、结果、阶段及下次跟进日期")

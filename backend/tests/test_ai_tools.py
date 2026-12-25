@@ -17,6 +17,7 @@ from sqlalchemy.exc import OperationalError
 from backend.core.config import Settings
 from backend.core.database import create_db_engine, create_tables, make_session_factory
 from backend.models import Customer, FollowupLog, FollowupMethod, FollowupResult, Role, User
+from backend.models.enums import TERMINAL_STAGES
 from backend.seed_data import seed_database
 from backend.mcp_server.runtime import ToolRuntime
 
@@ -68,7 +69,7 @@ def ai_database(tmp_path):
         }
         support = {
             customer.customer_id for customer in customers
-            if customer.need_support and customer.support_assignee_id == "presales"
+            if customer.need_support and customer.support_assignee_id == "presales" and customer.stage not in TERMINAL_STAGES
         }
         outsider = next(customer for customer in customers if customer.customer_id not in visible)
         info = {
@@ -94,7 +95,8 @@ def ai_env(ai_database):
     env = os.environ.copy()
     env.update({
         "DATABASE_URL": ai_database["url"], "HOST": "127.0.0.1", "PORT": "8000",
-        "DEMO_AUTH_ENABLED": "true", "CRM_DEMO_USER_ID": "", "CRM_USER_ID": "", "PYTHONUTF8": "1",
+        "DEMO_AUTH_ENABLED": "true", "AI_ROLE_SWITCH_STRICT": "false",
+        "CRM_DEMO_USER_ID": "", "CRM_USER_ID": "", "CRM_SWITCH_TOKEN": "", "PYTHONUTF8": "1",
     })
     return env
 
@@ -308,10 +310,10 @@ async def test_mcp_stdio_discovers_and_calls_all_five_tools_with_rbac(ai_databas
             async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=15)) as session:
                 await session.initialize()
                 listing = await session.list_tools()
-                assert {tool.name for tool in listing.tools} == TOOL_NAMES | {"add-followup"}
+                assert {tool.name for tool in listing.tools} == TOOL_NAMES | {"add-followup", "create-customer", "update-customer"}
                 for tool in listing.tools:
                     assert "user_id" in tool.inputSchema["properties"]
-                    assert tool.annotations.readOnlyHint is (tool.name != "add-followup")
+                    assert tool.annotations.readOnlyHint is (tool.name in TOOL_NAMES)
                     assert tool.inputSchema["additionalProperties"] is False
 
                 calls = {

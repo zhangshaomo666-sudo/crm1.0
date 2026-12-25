@@ -54,6 +54,8 @@ def create_tables(engine: Engine) -> None:
             columns = {column["name"] for column in inspect(connection).get_columns("audit_logs")}
             if "changes_json" not in columns:
                 connection.execute(text("ALTER TABLE audit_logs ADD COLUMN changes_json TEXT"))
+            if "switch_token_id" not in columns:
+                connection.execute(text("ALTER TABLE audit_logs ADD COLUMN switch_token_id VARCHAR(36)"))
 
 
 def make_session_factory(engine: Engine):

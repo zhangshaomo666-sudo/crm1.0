@@ -18,10 +18,11 @@ from backend.core.database import create_db_engine, make_session_factory
 from backend.core.errors import (
     AuthenticationError, ForbiddenError, NotFoundError, ValidationError,
 )
-from backend.core.identity import require_demo_user
+from backend.core.identity import SWITCH_TOKEN_PATTERN, require_ai_user
 from backend.models import Role, User
 from backend.schemas.ai_tools import (
-    AddFollowupInput, DetailInput, OverdueInput, PipelineInput, RecentInput, SearchInput,
+    AddFollowupInput, CreateCustomerInput, DetailInput, OverdueInput, PipelineInput, RecentInput, SearchInput,
+    UpdateCustomerInput,
 )
 from backend.mcp_server.http_followup import FollowupClient, RemoteToolError
 
@@ -34,6 +35,8 @@ TOOL_INPUTS: dict[str, type[BaseModel]] = {
     "get_overdue_followups": OverdueInput,
     "get_pipeline_summary": PipelineInput,
     "add-followup": AddFollowupInput,
+    "create-customer": CreateCustomerInput,
+    "update-customer": UpdateCustomerInput,
 }
 SCOPES = {
     Role.DECISION_MAKER: "全公司客户",
@@ -97,14 +100,17 @@ class ToolRuntime:
             payload = model.model_validate(arguments or {})
             selected_id = (
                 payload.user_id if payload.user_id is not None
-                else os.getenv("CRM_USER_ID") or self.settings.crm_demo_user_id or "sales_a"
+                else os.getenv("CRM_USER_ID") or self.settings.crm_demo_user_id or self.settings.ai_default_user_id
             )
-            if tool_name == "add-followup":
+            token = os.getenv("CRM_SWITCH_TOKEN") or None
+            if token and not SWITCH_TOKEN_PATTERN.fullmatch(token):
+                raise ForbiddenError("短时切换令牌格式无效")
+            if tool_name in {"add-followup", "create-customer", "update-customer"}:
                 if not self.settings.demo_auth_enabled:
                     raise AuthenticationError("演示身份认证未开启")
                 if not selected_id or not selected_id.strip():
                     raise AuthenticationError("无效的演示身份")
-                remote = FollowupClient(selected_id.strip())
+                remote = FollowupClient(selected_id.strip(), token)
                 actor = remote.request("/api/me")
                 if actor.get("user_id") != selected_id.strip() or actor.get("role") not in {role.value for role in Role}:
                     raise RemoteToolError("INVALID_RESPONSE", "后端身份响应与请求不一致")
@@ -113,13 +119,24 @@ class ToolRuntime:
                     "scope": SCOPES[Role(actor["role"])], "timezone": "UTC",
                     "as_of_date": remote.now.date().isoformat(),
                 }
-                customer_id = remote.customer_id(payload.customer_id, payload.customer_name)
-                body = json_ready(payload.model_dump(exclude={"customer_id", "customer_name", "user_id"}, exclude_none=True))
-                data = remote.append_followup(customer_id, body)
+                if remote.switch_token_id:
+                    context["authentication"] = {"method": "switch_token", "token_id": remote.switch_token_id}
+                if isinstance(payload, CreateCustomerInput):
+                    if actor["role"] not in {Role.COMPANY_LEADER, Role.DEPARTMENT_MANAGER, Role.SALESPERSON}:
+                        raise ForbiddenError("当前角色不能通过 AI 新建客户")
+                    data = remote.create_customer(payload.customer.model_dump(mode="json", exclude_unset=True))
+                elif isinstance(payload, UpdateCustomerInput):
+                    data = remote.update_customer(payload.customer_id, payload.changes.model_dump(mode="json", exclude_unset=True))
+                else:
+                    customer_id = remote.customer_id(payload.customer_id, payload.customer_name)
+                    body = json_ready(payload.model_dump(exclude={"customer_id", "customer_name", "user_id"}, exclude_none=True))
+                    data = remote.append_followup(customer_id, body)
                 return {"ok": True, "context": context, "data": data}
             with self.session_factory() as session:
-                actor = require_demo_user(session, self.settings, selected_id)
+                actor = require_ai_user(session, self.settings, selected_id, token)
                 context = identity_context(actor)
+                if token_id := session.info.get("switch_token_id"):
+                    context["authentication"] = {"method": "switch_token", "token_id": token_id}
                 # Keep schema values (enums and DateRange) intact for services.
                 kwargs = {
                     name: getattr(payload, name)

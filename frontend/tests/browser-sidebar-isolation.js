@@ -26,16 +26,14 @@ async (page) => {
     await account.selectOption('ceo')
     await started
     await account.selectOption('sales_a')
-    const immediate = await page.getByTestId('sidebar-count-total').textContent()
-    check(immediate.trim() === '—' || immediate.trim() === String(expected.total_customers), 'Previous account count cleared immediately')
-    await page.waitForFunction(data => ['total', 'overdue', 'support'].every((badge, index) => {
-      const field = ['total_customers', 'overdue_count', 'need_support_count'][index]
-      return document.querySelector(`[data-testid="sidebar-count-${badge}"]`)?.textContent.trim() === String(data[field])
-    }), expected)
+    const immediate = await page.locator('.kpi-number').first().textContent()
+    check(immediate.trim() === '—位' || immediate.trim() === `${expected.total_customers}位`, 'Previous account count cleared immediately')
+    await page.waitForFunction(data => ['total_customers', 'overdue_count', 'need_support_count'].every((field, index) =>
+      document.querySelectorAll('.kpi-number')[index]?.textContent.trim() === `${data[field]}位`), expected)
     releaseHeld()
     await finished
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    check((await page.getByTestId('sidebar-count-total').textContent()).trim() === String(expected.total_customers), 'Late response cannot replace current account count')
+    check((await page.locator('.kpi-number').first().textContent()).trim() === `${expected.total_customers}位`, 'Late response cannot replace current account count')
     return { delayedResponseIsolation: true, accountCounts: expected.total_customers }
   } finally {
     releaseHeld()

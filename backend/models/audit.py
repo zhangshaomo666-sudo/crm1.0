@@ -28,3 +28,4 @@ class AuditLog(Base):
     target_name: Mapped[str] = mapped_column(String(200))
     summary: Mapped[str] = mapped_column(String(1000))
     changes_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    switch_token_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

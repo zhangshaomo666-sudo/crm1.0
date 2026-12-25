@@ -39,7 +39,9 @@ def test_create_customer_sets_owner_and_audit_fields_server_side(client, db, aut
 
 
 @pytest.mark.parametrize("user_id", ["chairman", "presales", "sysadmin"])
-def test_read_only_roles_cannot_create_customers(client, auth, user_id):
+def test_read_only_roles_cannot_create_customers(client, auth, user_id, request):
+    if user_id == "chairman":
+        request.getfixturevalue("legacy_chairman")
     assert client.post("/api/customers", headers=auth(user_id), json=new_payload()).status_code == 403
     assert client.get("/api/me", headers=auth(user_id)).json()["permissions"]["can_create_customer"] is False
 
@@ -49,18 +51,18 @@ def test_salesperson_cannot_assign_new_customer_to_someone_else(client, auth):
     assert response.status_code == 403
 
 
-def test_manager_can_create_in_child_department_but_not_other_branch(client, auth):
+def test_manager_can_create_in_child_department_but_not_other_branch(client, auth, sales_subdepartment, outside_salesperson):
     response = client.post("/api/customers", headers=auth("sales_director"), json=new_payload(owner_id="sales_b"))
     assert response.status_code == 201, response.text
-    assert response.json()["department_id"] == "sales_east"
-    assert client.post("/api/customers", headers=auth("sales_director"), json=new_payload(owner_id="sales_c")).status_code == 403
+    assert response.json()["department_id"] == sales_subdepartment
+    assert client.post("/api/customers", headers=auth("sales_director"), json=new_payload(owner_id=outside_salesperson)).status_code == 403
 
 
 def test_company_leader_can_create_for_another_department(client, auth):
-    response = client.post("/api/customers", headers=auth("ceo"), json=new_payload(owner_id="sales_c"))
+    response = client.post("/api/customers", headers=auth("ceo"), json=new_payload(owner_id="sales_b"))
     assert response.status_code == 201, response.text
-    assert response.json()["owner_id"] == "sales_c"
-    assert response.json()["department_id"] == "operations"
+    assert response.json()["owner_id"] == "sales_b"
+    assert response.json()["department_id"] == "sales"
 
 
 def test_marketing_can_edit_own_unassigned_lead_but_not_money(client, auth):
@@ -123,17 +125,17 @@ def test_support_assignment_is_validated_and_closes_cleanly(client, db, auth):
         "need_support": True, "support_detail": "检查方案", "support_assignee_id": "sales_b",
     }).status_code == 422
     response = client.patch(path, headers=auth("sales_a"), json={
-        "need_support": True, "support_detail": "检查方案", "support_assignee_id": "presales_b",
+        "need_support": True, "support_detail": "检查方案", "support_assignee_id": "presales",
     })
     assert response.status_code == 200, response.text
-    assert client.get(path, headers=auth("presales_b")).status_code == 200
+    assert client.get(path, headers=auth("presales")).status_code == 200
     closed = client.patch(path, headers=auth("sales_a"), json={"need_support": False}).json()
     assert closed["support_detail"] is None
     assert closed["support_assignee_id"] is None
-    assert client.get(path, headers=auth("presales_b")).status_code == 404
+    assert client.get(path, headers=auth("presales")).status_code == 404
 
 
-def test_visible_collaborator_and_read_only_roles_cannot_patch(client, db, auth):
+def test_visible_collaborator_and_read_only_roles_cannot_patch(client, db, auth, legacy_chairman):
     collaboration = next(
         customer for customer in db.scalars(select(Customer)).all()
         if customer.owner_id != "sales_a" and any(user.user_id == "sales_a" for user in customer.collaborators)
@@ -147,10 +149,13 @@ def test_visible_collaborator_and_read_only_roles_cannot_patch(client, db, auth)
 
 
 def test_out_of_scope_patch_has_same_not_found_response(client, db, auth):
-    outsider = own_customer(db, "sales_c")
-    assert client.patch(f"/api/customers/{outsider.customer_id}", headers=auth("sales_a"), json={"remark": "越权"}).status_code == 404
+    payload = {"remark": "越权"}
+    outsider = client.patch("/api/customers/cust-005", headers=auth("sales_a"), json=payload)
+    missing = client.patch("/api/customers/unknown", headers=auth("sales_a"), json=payload)
+    assert outsider.status_code == missing.status_code == 404
+    assert outsider.json() == missing.json()
 
 
-def test_direct_service_creation_cannot_bypass_role_check(db):
+def test_direct_service_creation_cannot_bypass_role_check(db, legacy_chairman):
     with pytest.raises(ForbiddenError):
-        create_customer(db, db.get(User, "chairman"), CustomerCreate(**new_payload()))
+        create_customer(db, legacy_chairman, CustomerCreate(**new_payload()))

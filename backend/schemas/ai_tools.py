@@ -1,4 +1,4 @@
-"""Validated input shared by CLI and MCP; all five operations are read-only."""
+"""Validated CRM tool inputs shared by CLI and MCP."""
 
 from datetime import date
 from typing import Literal
@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.models import CustomerStage, CustomerType, FollowupMethod, FollowupResult, Priority
+from backend.schemas.customer_write import CustomerCreate, CustomerUpdate
 
 
 class DateRange(BaseModel):
@@ -73,3 +74,13 @@ class AddFollowupInput(DetailInput):
     result: FollowupResult
     stage_after: CustomerStage | None = None
     next_followup_at: date | None = None
+
+
+class CreateCustomerInput(ToolInput):
+    customer: CustomerCreate
+    confirm: Literal[True]
+
+
+class UpdateCustomerInput(ToolInput):
+    customer_id: str = Field(min_length=1, max_length=36)
+    changes: CustomerUpdate

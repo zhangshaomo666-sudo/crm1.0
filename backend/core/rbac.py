@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.errors import ForbiddenError, NotFoundError
 from backend.models import Customer, Department, Role, User
+from backend.models.enums import TERMINAL_STAGES
 
 
 COMPANY_ROLES = {Role.DECISION_MAKER, Role.COMPANY_LEADER}
@@ -43,8 +44,7 @@ def customer_permissions(actor: User, customer: Customer) -> dict:
     can_followup = actor.is_active and (
         actor.role in COMPANY_ROLES | {Role.DEPARTMENT_MANAGER}
         or actor.role == Role.SALESPERSON and customer.owner_id == actor.user_id
-        or actor.role == Role.PRESALES_SUPPORT and customer.need_support
-        and customer.support_assignee_id == actor.user_id
+        or actor.role == Role.PRESALES_SUPPORT and _active_support_assignment(actor, customer)
     )
     permissions = {"can_edit": can_edit_customer(actor, customer), "can_followup": can_followup,
                    "can_assign": can_assign_customer(actor)}
@@ -53,6 +53,10 @@ def customer_permissions(actor: User, customer: Customer) -> dict:
     if can_view_amount(actor, customer):
         permissions["can_view_amount"] = True
     return permissions
+
+
+def _active_support_assignment(actor: User, customer: Customer) -> bool:
+    return customer.need_support and customer.support_assignee_id == actor.user_id and customer.stage not in TERMINAL_STAGES
 
 
 def _ensure_business_access(actor: User) -> None:
@@ -92,6 +96,7 @@ def visible_customers_statement(session: Session, actor: User):
         return statement.where(
             Customer.need_support.is_(True),
             Customer.support_assignee_id == actor.user_id,
+            Customer.stage.not_in(TERMINAL_STAGES),
         )
     if actor.role == Role.MARKETING:
         return statement.where(Customer.created_by_id == actor.user_id)
@@ -116,10 +121,8 @@ def require_followup_permission(actor: User, customer: Customer) -> None:
     # personally scoped roles so adapters cannot accidentally bypass that boundary.
     if actor.role == Role.SALESPERSON and customer.owner_id != actor.user_id:
         raise ForbiddenError("无权为此客户新增跟进")
-    if actor.role == Role.PRESALES_SUPPORT and (
-        not customer.need_support or customer.support_assignee_id != actor.user_id
-    ):
-        raise ForbiddenError("仅可为指派给本人的支持客户新增技术反馈")
+    if actor.role == Role.PRESALES_SUPPORT and not _active_support_assignment(actor, customer):
+        raise ForbiddenError("仅可为指派给本人且进行中的支持客户新增技术反馈")
 
 
 def can_view_amount(actor: User, customer: Customer | None = None) -> bool:

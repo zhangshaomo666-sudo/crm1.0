@@ -18,10 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sqlalchemy import func, select
 from sqlalchemy.engine import make_url
 
-from backend.core.config import BACKEND_DIR, get_settings
+from backend.core.config import BACKEND_DIR, Settings, get_settings
 from backend.core.database import create_db_engine, create_tables, make_session_factory
 from backend.models import AuditLog, Customer, FollowupLog, User
-from backend.seed_data import BASE_DATE, seed_database
+from backend.seed_data import BASE_DATE, DEMO_USERS, TOTAL_AUDIT_LOGS, TOTAL_CUSTOMERS, TOTAL_FOLLOWUPS, seed_database
 
 
 def database_path(database_url):
@@ -39,15 +39,26 @@ def database_path(database_url):
     return path
 
 
+def copy_database(source_path, destination_path):
+    def reject_busy(status, remaining, total):
+        if status in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+            raise ValueError("数据库仍在使用，请先停止后端及其他数据库连接")
+
+    with closing(sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True)) as source:
+        with closing(sqlite3.connect(destination_path)) as destination:
+            source.backup(destination, progress=reject_busy)
+
+
 def rebuild(path):
-    settings = get_settings()
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = tempfile.NamedTemporaryFile(prefix=".crm-reset-", suffix=".db", dir=path.parent, delete=False)
     temporary = Path(handle.name)
     handle.close()
     backup = None
     try:
-        temporary_settings = settings.model_copy(update={"database_url": "sqlite:///" + temporary.as_posix()})
+        temporary_settings = Settings(
+            database_url="sqlite:///" + temporary.as_posix(), host="127.0.0.1", port=8000, _env_file=None,
+        )
         engine = create_db_engine(temporary_settings)
         try:
             create_tables(engine)
@@ -57,7 +68,9 @@ def rebuild(path):
                 counts = {key: session.scalar(select(func.count()).select_from(model)) for key, model in (
                     ("users", User), ("customers", Customer), ("followups", FollowupLog), ("audit_logs", AuditLog),
                 )}
-                if counts != {"users": 18, "customers": 150, "followups": 540, "audit_logs": 36}:
+                expected = {"users": len(DEMO_USERS), "customers": TOTAL_CUSTOMERS,
+                            "followups": TOTAL_FOLLOWUPS, "audit_logs": TOTAL_AUDIT_LOGS}
+                if counts != expected:
                     raise ValueError(f"新库数量校验失败：{counts}")
         finally:
             engine.dispose()
@@ -65,15 +78,20 @@ def rebuild(path):
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             backup = path.with_name(f"{path.name}.bak-{stamp}")
             # Backup via SQLite API includes committed WAL pages, not just the file.
-            with closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as source:
-                with closing(sqlite3.connect(backup)) as destination:
-                    source.backup(destination)
+            copy_database(path, backup)
             # Refuse to replace a live WAL database. Stop all processes first.
             for suffix in ("-wal", "-shm"):
                 sibling = Path(str(path) + suffix)
                 if sibling.exists():
                     raise ValueError("检测到 WAL/SHM 文件；请先停止后端及数据库连接后再重置")
-        temporary.replace(path)
+        try:
+            temporary.replace(path)
+        except PermissionError as exc:
+            if not backup or getattr(exc, "winerror", None) not in {5, 32}:
+                raise
+            # A Windows file handle can block renaming while SQLite can still
+            # replace the database inside its own atomic write transaction.
+            copy_database(temporary, path)
         return {"ok": True, "database": str(path), "backup": str(backup) if backup else None,
                 "baseline_date": BASE_DATE.isoformat(), "counts": counts}
     finally:

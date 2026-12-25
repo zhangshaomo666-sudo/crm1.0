@@ -10,7 +10,8 @@ from backend.core.clock import utc_now
 from backend.core.rbac import can_view_amount
 from backend.models import Customer, Department, FollowupLog, Priority, Role, User
 from backend.schemas import CustomerFilters
-from backend.services.customers import TERMINAL_STAGES, filtered_customers_statement, overdue_condition
+from backend.models.enums import TERMINAL_STAGES
+from backend.services.customers import filtered_customers_statement, overdue_condition
 
 
 def get_dashboard_summary(

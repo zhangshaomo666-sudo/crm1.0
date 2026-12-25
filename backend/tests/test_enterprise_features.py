@@ -81,7 +81,7 @@ def test_export_applies_per_row_amount_scope_and_formula_safety(client, db, auth
     assert support and all(row["预计金额（万元）"] == "" for row in support)
 
 
-@pytest.mark.parametrize("role", ["sales_a", "sales_director", "presales", "marketing"])
+@pytest.mark.parametrize("role", ["sales_a", "sales_b", "sales_director", "presales", "marketing"])
 def test_audit_export_rejects_non_admin(client, auth, role):
     assert client.get("/api/audit-logs/export", headers=auth(role)).status_code == 403
 
@@ -118,11 +118,11 @@ def test_assignment_rejects_disallowed_roles(client, auth, role):
     assert client.patch("/api/customers/cust-001/assignment", headers=auth(role), json={"owner_id": "sales_b"}).status_code == 403
 
 
-def test_assignment_transfer_updates_scope_department_and_diff(client, db, auth):
-    response = client.patch("/api/customers/cust-001/assignment", headers=auth("ceo"), json={"owner_id": "sales_c", "collaborator_ids": ["sales_b"]})
+def test_assignment_transfer_updates_scope_department_and_diff(client, db, auth, outside_salesperson):
+    response = client.patch("/api/customers/cust-001/assignment", headers=auth("ceo"), json={"owner_id": outside_salesperson, "collaborator_ids": ["sales_b"]})
     assert response.status_code == 200, response.text
-    assert response.json()["owner_id"] == "sales_c"
-    assert response.json()["department_id"] == db.get(User, "sales_c").department_id
+    assert response.json()["owner_id"] == outside_salesperson
+    assert response.json()["department_id"] == db.get(User, outside_salesperson).department_id
     assert client.get("/api/customers/cust-001", headers=auth("sales_a")).status_code == 404
     collaborator = client.get("/api/customers/cust-001", headers=auth("sales_b")).json()
     assert collaborator["permissions"]["can_edit"] is False
@@ -131,12 +131,24 @@ def test_assignment_transfer_updates_scope_department_and_diff(client, db, auth)
     assert {diff["field"] for diff in item["changes"]} == {"owner_id", "collaborator_ids"}
 
 
-def test_manager_cannot_transfer_across_departments_and_admin_can_assign(client, auth):
-    response = client.patch("/api/customers/cust-001/assignment", headers=auth("sales_director"), json={"owner_id": "sales_c"})
+def test_manager_cannot_transfer_across_departments_and_admin_can_assign(client, auth, outside_salesperson):
+    response = client.patch("/api/customers/cust-001/assignment", headers=auth("sales_director"), json={"owner_id": outside_salesperson})
     assert response.status_code == 403
     response = client.patch("/api/customers/cust-001/assignment", headers=auth("sysadmin"), json={"owner_id": "sales_b", "collaborator_ids": []})
     assert response.status_code == 200 and response.json()["owner_id"] == "sales_b"
     assert "estimated_amount" not in response.json()
+
+
+def test_director_can_transfer_within_sales_but_cannot_export_audit(client, auth):
+    path = "/api/customers/cust-001"
+    response = client.patch(path + "/assignment", headers=auth("sales_director"), json={
+        "owner_id": "sales_b", "collaborator_ids": ["sales_a"],
+    })
+    assert response.status_code == 200 and response.json()["owner_id"] == "sales_b"
+    assert client.get(path, headers=auth("sales_b")).json()["permissions"]["can_edit"] is True
+    readonly = client.get(path, headers=auth("sales_a")).json()
+    assert readonly["permissions"]["can_edit"] is False and "estimated_amount" not in readonly
+    assert client.get("/api/audit-logs/export", headers=auth("sales_director")).status_code == 403
 
 
 def test_health_counts_match_database_and_no_configuration_leak(client, db):

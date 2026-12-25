@@ -2,8 +2,8 @@
 
 MCP 和 CLI 直接调用 `backend/services/`，共用阶段 1 的 RBAC、客户字段脱敏和金额权限。
 当前仓库实际服务路径是 `backend/services/`，没有 `backend/app/services/`。
-保留 PRD 第五章的五个查询工具，并提供唯一写工具 `add-followup`。AI 不提供删除、
-任意主档修改或客户转派命令。
+保留 PRD 第五章的五个查询工具。写入工具包括 `create-customer`、`update-customer` 和 `add-followup`。
+工具只接受约定字段，客户转派及删除不在 AI 工具范围内。
 
 ## 本地准备
 
@@ -21,7 +21,7 @@ Copy-Item backend/.env.example backend/.env
 进程环境变量优先于 `.env`。
 数据库相对路径以 `backend/` 为基准。MCP 使用 stdio，不需要额外端口，也不依赖 FastAPI 进程已启动。
 五个查询工具使用 SQLite 只读连接；数据库不存在时返回错误，不自动创建目录或空数据库。
-`add-followup` 通过 HTTP 调用 FastAPI，使用 `CRM_API_BASE_URL`（默认
+写入通过 HTTP 调用 FastAPI，使用 `CRM_API_BASE_URL`（默认
 `http://192.168.3.10:8000`），自动附带 `X-Client-Source: ai_skill` 和 `X-User-Id`。
 
 ```dotenv
@@ -31,7 +31,7 @@ CRM_DEMO_USER_ID=sales_a
 
 未传 `user_id` 时依次使用 `CRM_USER_ID`、`CRM_DEMO_USER_ID`、`sales_a`。
 显式账号无效、账号停用、演示认证关闭时拒绝业务操作，不回退身份。
-工具允许显式 `user_id`、CLI 允许显式 `--user-id`，仅用于本地 Demo 切换身份；其值仍须对应启用的数据库账号。
+显式 `user_id`（CLI 的 `--user-id`）必须对应启用的 CRM 账号。严格模式下，非默认账号还需在 MCP 或本地 CLI 进程中提供本账号的短时 `CRM_SWITCH_TOKEN`。上传 Skill 可直接传 `--switch-token`，无需平台配置。
 部署正式认证时必须替换该机制，不能把由调用者选择的账号当作企业身份凭证。
 
 ## 连接 MCP
@@ -86,6 +86,8 @@ CLI 在 stdout 输出一个 JSON 对象；成功退出码为 0，失败为非 0�
 | `get_overdue_followups` | `days_overdue=1`、`limit`、`offset` | 至少逾期 N 天的未终态客户 |
 | `get_pipeline_summary` | `dimension=stage`、`date_range` | 按 owner / stage / type 汇总当前可见客户 |
 | `add-followup` | `customer_id` 或 `customer_name`、`content`、`followup_method`、`result`、可选 `stage_after` / `next_followup_at` | 通过 HTTP 追加跟进并记录审计；协作人、售前和无权角色拒绝 |
+| `create-customer` | `customer` 对象、`confirm: true` | 用户确认、名称和联系方式查重通过后新建，服务端复查 |
+| `update-customer` | `customer_id`、`changes` 对象 | 仅更新白名单字段并记录新旧值 |
 
 全部工具都接受可选 `user_id`。MCP 的 `date_range` 使用
 `{"start":"YYYY-MM-DD","end":"YYYY-MM-DD"}`；CLI 对应 `--start-date` 和 `--end-date`。
@@ -127,6 +129,13 @@ SDK 层对不符合工具 JSON Schema 的请求也可能直接返回协议工具
 禁止自动重复提交。正常 Web 端售前技术反馈规则保持不变，AI 来源售前写入被阻止。
 
 ## Skill 与验证
+
+CLI 的 `create-customer --data '<JSON>' --confirm` 对应 MCP 的 `customer` 与 `confirm`，
+`update-customer --customer-id cust-001 --data '<JSON>'` 对应 MCP 的 `customer_id` 与 `changes`。
+编辑禁止修改负责人、创建人、部门、最近跟进时间及协作人。公司负责人可在全公司建档与编辑，
+部门负责人限本部及子部门，业务员限本人负责的客户。市场专员 Web 可在自己名下建档，
+AI 仅可编辑其本人录入且尚未分配的线索，禁改金额。董事长、售前、运维和停用账号不能建档或编辑。
+成功返回客户 ID 和写入回执。失败或结果未确认时先查询核实，禁止自动重试。
 
 通用 AI 助理可导入 [crm_skill.md](../../skill/crm_skill.md) 作为 Prompt。
 使用 `SKILL.md` 发现机制的客户端可加载整个 `skill/` 目录；入口引用同一份规范。

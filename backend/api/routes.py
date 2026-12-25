@@ -1,12 +1,13 @@
+from datetime import datetime
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from backend.api.dependencies import ClientSource, CurrentUser, DbSession
+from backend.api.dependencies import ClientSource, CurrentUser, CustomerWriter, DbSession, DemoUserId, resolve_user
 from backend.models import AuditLog, Customer, Department, FollowupLog, User
 from backend.core.clock import utc_now
 from backend.core.rbac import can_assign_customer, can_create_customer, can_view_amount, can_view_audit_logs
@@ -49,9 +50,11 @@ def api_health(session: DbSession):
 
 
 @router.get("/users", response_model=list[UserRead], tags=["演示身份"])
-def demo_users(request: Request, session: DbSession):
+def demo_users(request: Request, session: DbSession, source: ClientSource = "web", user_id: DemoUserId = None):
     if not request.app.state.settings.demo_auth_enabled:
         raise HTTPException(status_code=403, detail="演示身份切换器未开启")
+    if source == "ai_skill":
+        resolve_user(request, session, source, user_id)
     return session.scalars(select(User).where(User.is_active.is_(True)).order_by(User.user_id)).all()
 
 
@@ -62,7 +65,17 @@ def departments(session: DbSession, actor: CurrentUser):
 
 
 @router.get("/me", response_model=CurrentUserRead, tags=["演示身份"])
-def current_user(actor: CurrentUser):
+def current_user(actor: CustomerWriter, session: DbSession, request: Request,
+                 response: Response, source: ClientSource = "web"):
+    if source == "ai_skill":
+        token_id = session.info.get("switch_token_id")
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-CRM-AI-Auth"] = (
+            "switch_token" if token_id else
+            "default" if actor.user_id == request.app.state.settings.ai_default_user_id else "legacy"
+        )
+        if token_id:
+            response.headers["X-Demo-Switch-Token-Id"] = token_id
     result = UserRead.model_validate(actor).model_dump()
     result["permissions"] = {
         "can_create_customer": can_create_customer(actor), "can_view_amount": can_view_amount(actor),
@@ -82,8 +95,11 @@ def customers(
 
 
 @router.post("/customers", status_code=201, tags=["客户"])
-def new_customer(payload: CustomerCreate, session: DbSession, actor: CurrentUser, source: ClientSource = "web"):
-    return create_customer(session, actor, payload, source=source)
+def new_customer(
+    payload: CustomerCreate, session: DbSession, actor: CustomerWriter, source: ClientSource = "web",
+    confirmed: Annotated[bool, Header(alias="X-Confirm-Create")] = False,
+):
+    return create_customer(session, actor, payload, source=source, confirmed=confirmed)
 
 
 @router.get("/customers/check-duplicate", tags=["客户"])
@@ -106,7 +122,7 @@ def customer_detail(customer_id: str, session: DbSession, actor: CurrentUser):
 
 
 @router.patch("/customers/{customer_id}", tags=["客户"])
-def patch_customer(customer_id: str, payload: CustomerUpdate, session: DbSession, actor: CurrentUser, source: ClientSource = "web"):
+def patch_customer(customer_id: str, payload: CustomerUpdate, session: DbSession, actor: CustomerWriter, source: ClientSource = "web"):
     return update_customer(session, actor, customer_id, payload, source=source)
 
 
@@ -141,8 +157,11 @@ def audit_logs(
     source: Annotated[Literal["web", "ai_skill"] | None, Query()] = None,
     action: Annotated[str | None, Query(max_length=50)] = None,
     keyword: Annotated[str | None, Query(max_length=200)] = None,
+    created_from: Annotated[datetime | None, Query(description="操作时间起点（包含，未带时区时按 UTC）")] = None,
+    created_to: Annotated[datetime | None, Query(description="操作时间终点（包含，未带时区时按 UTC）")] = None,
 ):
-    return list_audit_logs(session, actor, offset=offset, limit=limit, source=source, action=action, keyword=keyword)
+    return list_audit_logs(session, actor, offset=offset, limit=limit, source=source, action=action,
+                           keyword=keyword, created_from=created_from, created_to=created_to)
 
 
 @router.get("/audit-logs/export", tags=["审计"])

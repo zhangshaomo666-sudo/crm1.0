@@ -13,6 +13,7 @@ from backend.mcp_server.runtime import TOOL_INPUTS, ToolRuntime, error_result
 from backend.models import CustomerStage, CustomerType, FollowupMethod, FollowupResult, Priority
 from datetime import date
 from backend.schemas.ai_tools import DateRange
+from backend.schemas.customer_write import CustomerCreate, CustomerUpdate
 
 
 DayCount = Annotated[int, Field(ge=1, le=3650)]
@@ -64,13 +65,17 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
     server = CRMFastMCP(
         name="CRM", lifespan=lifespan,
         instructions=(
-            "CRM 查询与受控追加跟进。身份采用 user_id、CRM_USER_ID 或 CRM_DEMO_USER_ID，无配置默认 sales_a。"
+            "CRM 查询与受控客户建档、编辑和跟进。身份采用 user_id、CRM_USER_ID 或 CRM_DEMO_USER_ID，无配置默认 sales_a。"
+            "非默认身份需要后端认可的短时令牌（本地配置 CRM_SWITCH_TOKEN）。"
             "所有操作复用服务层 RBAC。先报告 context 的范围、日期和结果数量，"
             "再用精简表格展示；高亮逾期和需支持项。不推测被隐藏的金额。"
         ),
     )
     annotations = ToolAnnotations(
         readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False,
+    )
+    append_annotations = ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False,
     )
 
     def call(name: str, values: dict) -> CallToolResult:
@@ -136,9 +141,7 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
             "dimension": dimension, "date_range": date_range, "user_id": user_id,
         })
 
-    @server.tool(name="add-followup", structured_output=False, annotations=ToolAnnotations(
-        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False,
-    ))
+    @server.tool(name="add-followup", structured_output=False, annotations=append_annotations)
     def add_followup(
         content: Annotated[str, Field(min_length=1, max_length=10000)],
         followup_method: FollowupMethod,
@@ -149,11 +152,27 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
         next_followup_at: date | None = None,
         user_id: str | None = None,
     ) -> CallToolResult:
-        """追加跟进；ID与精确名称二选一。可选阶段及下次日期，禁止其他主档修改和删除。"""
+        """追加跟进；ID 与精确名称二选一，可选阶段及下次日期。"""
         return call("add-followup", {
             "content": content, "followup_method": followup_method, "result": result,
             "customer_id": customer_id, "customer_name": customer_name,
             "stage_after": stage_after, "next_followup_at": next_followup_at, "user_id": user_id,
+        })
+
+    @server.tool(name="create-customer", structured_output=False, annotations=append_annotations)
+    def create_customer(customer: CustomerCreate, confirm: Literal[True], user_id: str | None = None) -> CallToolResult:
+        """用户确认后建档；按名称和联系方式查重，遇到同名或同号停止。"""
+        return call("create-customer", {
+            "customer": customer.model_dump(exclude_unset=True), "confirm": confirm, "user_id": user_id,
+        })
+
+    @server.tool(name="update-customer", structured_output=False, annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False,
+    ))
+    def update_customer(customer_id: str, changes: CustomerUpdate, user_id: str | None = None) -> CallToolResult:
+        """按客户 ID 编辑白名单字段，省略的字段保持原值。"""
+        return call("update-customer", {
+            "customer_id": customer_id, "changes": changes.model_dump(exclude_unset=True), "user_id": user_id,
         })
 
     return server

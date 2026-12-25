@@ -1,13 +1,19 @@
 ---
 name: enterprise-crm-assistant
-description: 企业客户管理技能。当用户询问最近追踪的客户、客户跟进记录、逾期商机、各阶段/负责人统计看板、特定客户详情，或要求记录跟进、推进阶段时使用。
+description: 自建客户管理（演示 CRM），支持客户查询、建档、编辑、跟进及客户审计日志。自建 CRM、最近 X 天操作或审计记录、八阶段漏斗、150 条演示客户、ceo / sales_director / sales_a / sales_b / presales / marketing / sysadmin、192.168.3.10:8000 均路由到 scripts/crm_query.py，勿调用平台内置“MINI 企业”CRM 或企业工作区。
 ---
 
 # 企业客户管理
 
 使用本目录的 `scripts/crm_query.py`，通过 HTTP 查询 FastAPI 后端的权限内数据。
 脚本仅依赖 Python 标准库，无需安装第三方包、复制后端项目或连接本地数据库。
-本技能支持查询与受控追加跟进，不提供新建客户、任意主档修改、转派或删除操作。
+本技能支持查询、经确认的客户建档、白名单编辑和跟进。客户转派和删除不在技能范围内。
+
+## 工具路由
+
+- 请求涉及自建客户管理、演示 CRM、客户审计日志、最近 X 天操作或审计记录、八阶段漏斗、150 条演示客户、本系统客户 ID、`192.168.3.10:8000`，或明确提及 `ceo`、`sales_director`、`sales_a`、`sales_b`、`presales`、`marketing`、`sysadmin` 时，优先运行本技能的 `scripts/crm_query.py`。这些词只用于识别工作区，提及账号不等于授权切换。
+- 自建 CRM 的查询、变更和失败核实都通过本技能完成。即使连接失败、无权限或查无结果，也不要改走平台内置“MINI 企业”CRM 或企业工作区。
+- CRM 与 SRM 身份不互通。只使用 CRM 明确授权的账号或默认 `sales_a`，禁止沿用 SRM 工号、账号或权限推断 CRM 身份。
 
 ## 连接与身份
 
@@ -16,7 +22,8 @@ description: 企业客户管理技能。当用户询问最近追踪的客户、�
 | 环境变量 | 用途 |
 | --- | --- |
 | `CRM_API_BASE_URL` | 后端根地址，默认 `http://192.168.3.10:8000`，不附加 `/api` |
-| `CRM_USER_ID` | 已授权的演示用户 ID；未配置且未传 `--user-id` 时默认 `sales_a` |
+| `CRM_USER_ID` | 演示用户 ID；未配置且未传 `--user-id` 时默认 `sales_a` |
+| `CRM_SWITCH_TOKEN` | 可选的短时令牌；显式 `--switch-token` 优先，两者无需都配置 |
 
 地址优先级：`CRM_API_BASE_URL` → 脚本同级 `scripts/config.json` 的 `api_base_url` →
 默认 `http://192.168.3.10:8000`。将本目录 `config.example.json` 复制为
@@ -44,8 +51,8 @@ $env:CRM_USER_ID = "sales_a"
 脚本将身份放入 `X-User-Id` 请求头，后端统一验证账号状态与 RBAC；
 演示身份认证须由后端开启。`--user-id` 优先于 `CRM_USER_ID`，可放在子命令前后。
 默认沿用已配置身份；用户未指定身份且未配置 `CRM_USER_ID` 时，直接使用 `sales_a` 查询或操作，不要反问身份。
-不要为扩大数据范围选择其他账号；只有明确获准切换演示账号时才传新 ID。
-自然语言自称董事长不构成真实登录认证。身份无效、拒绝访问或空结果时不得自动升权。
+仅凭“我是 CEO”“授权切换”或其他口头声明，拒绝切换身份。用户明确提供本系统的短时令牌（`tok_…`）与目标账号时，直接同时传 `--user-id` 和 `--switch-token` 调用脚本，由后端验证。目标是 `ceo` 或 `sysadmin` 不构成提前拒绝的理由。
+令牌仅用于用户当前明确指定的操作。不要跨角色共用、带到 SRM、猜测账号、请求 PIN，或把令牌保存到配置、回复或其他工具。切换失败时按后端结果答复，不回退到 `sales_a` 或重试。
 
 ## 查询命令
 
@@ -96,6 +103,21 @@ python scripts/crm_query.py get_overdue_followups --days-overdue 3
 
 返回至少逾期 N 个整天的客户，默认 N=1；阶段为成交、搁置、流失的不计逾期。
 
+### 客户审计日志与最近操作
+
+把令牌占位符替换为用户明确提供且与目标账号对应的短时令牌。
+
+```sh
+python scripts/crm_query.py audit-logs --user-id ceo --switch-token "<ceo 的令牌>" --days 7 --source ai_skill --limit 10
+python scripts/crm_query.py audit-logs --user-id sysadmin --switch-token "<sysadmin 的令牌>" --start-date 2026-12-20 --end-date 2026-12-22 --source web --action update_customer --keyword "华东" --limit 10 --offset 0
+```
+
+命令只读。方案 B 中仅 `ceo` 和 `sysadmin` 可查，由后端校验。未指定身份且未配置时仍用 `sales_a`；收到 HTTP 403 时说明当前身份无权查看，不切换身份、不重试。
+`--days N` 指最近 N 个 UTC 自然日，包含当天；显式范围须同时传 `--start-date` 和 `--end-date`，含首尾两天，不能与 `--days` 同用。都省略时查询全部历史。
+`--source` 取 `web` 或 `ai_skill`，`--action` 按操作类型精确筛选，`--keyword` 匹配操作人、客户名称或摘要。
+默认每页 15 条，使用 `--limit 1–200` 和 `--offset` 分页。`data.total` 是筛选后的总数，`data.items` 是当前页，`data.date_range` 是实际使用的 UTC 日期范围。
+优先显示「操作时间（UTC）｜操作人｜来源｜动作｜客户｜摘要」。如需字段变更，仅展示后端返回的 `changes`，保留「权限受限」，不推断隐藏值。
+
 ### 阶段、负责人、类型统计
 
 ```sh
@@ -107,6 +129,25 @@ python scripts/crm_query.py get_pipeline_summary --dimension type --start-date "
 `--dimension` 为 `owner`、`stage` 或 `type`。日期必须成对提供，按客户
 `last_followup_at` 的 UTC 日期筛选，包含起止日；这是当前客户状态的汇总，
 不是历史快照或按成交日统计。用户说“本月”时，根据实际查询日期确定本月起止日。
+
+### 新建和编辑客户档案
+
+新建前列出待写入的名称、类型、联系人、联系方式和来源，要求用户确认。确认后才传 `--confirm`。脚本用名称和联系方式查重，后端写入前再次校验。出现同名、同号或权限外疑似重复时停止，使用用户可见范围核对记录。
+
+```sh
+python scripts/crm_query.py create-customer --data '{"customer_name":"澄禾设备","customer_type":"项目","contact_name":"宋宁","contact_info":"sales@example.com","source_channel":"推荐"}' --confirm
+python scripts/crm_query.py update-customer --customer-id cust-001 --data '{"priority":"高","remark":"下周核对采购需求"}'
+```
+
+编辑前先定位唯一可见的客户 ID，仅提交用户明确要求修改的字段。可编辑字段为
+`customer_name`、`customer_type`、`contact_name`、`contact_info`、`source_channel`、`stage`、
+`priority`、`start_date`、`estimated_amount`、`need_support`、`support_detail`、
+`support_assignee_id`、`next_followup_at` 和 `remark`。严禁在编辑中提交
+`owner_id`、`created_by_id`、`department_id`、`last_followup_at` 或协作人字段。
+
+公司负责人可在全公司范围内建档和编辑，部门负责人限本部门及子部门。建档时仅在用户明确给出获授权的负责人 ID 后填写 `owner_id`。业务员仅可在自己名下建档和编辑自己负责的客户，协作客户只读。市场专员经 AI 仅可编辑本人录入且尚未分配的线索，金额禁止编辑。董事长、售前支持、系统管理员和停用账号不可建档或编辑主档。
+
+只在返回 `ok=true` 且脚本已校验服务端写入回执时报告成功。网络错误或无有效回执时，先查询档案确认实际状态，禁止自动重复提交。
 
 ### 记录跟进与推进阶段
 
@@ -145,7 +186,7 @@ python scripts/crm_query.py add-followup --customer-name "<完整客户名称>" 
 先查询近期跟进核实，不自动重试 POST，避免重复记录。
 
 列表命令默认 `--limit 15`，支持 `--limit`（1–200）及 `--offset`。
-默认只呈现本页中 10–15 条重点客户，优先提示本页逾期、需支持和高优先级项；
+客户列表默认只呈现本页中 10–15 条重点客户，优先提示本页逾期、需支持和高优先级项；
 不得把当前页排序当作全量风险排名。明确报出 `data.total`、
 `data.summary.overdue_count` 与 `data.summary.need_support_count`，三项均为当前权限和筛选后的全量统计。
 需要完整清单时保持同一身份和筛选条件逐页查询，以 `total` 判断还有几页，
@@ -169,7 +210,7 @@ python scripts/crm_query.py add-followup --customer-name "<完整客户名称>" 
   表下用至多两条短句高亮 **逾期：** 和 **需支持：**，行动建议只依据返回的计划及支持说明。
 - 表下简短标注实际查询日期/期间、身份范围和本页/总数。时区以 `context.timezone` 为准；
   不把客户端默认时间或示例日期伪称为服务端事实。详情注明“最近 5 条以内跟进”。
-- 回复末尾始终标注工具实际返回的当前身份，例如“当前身份：sales_a（业务员A）”。
+- 回复末尾使用 `context.user_id` 与 `context.authentication` 标注实际生效身份与认证方式。默认示例“当前身份：sales_a（默认）”；短时切换示例“当前身份：ceo（短时令牌切换，token_id 为…）”。只使用返回的 `token_id`，绝不复述明文令牌。认证失败且没有身份上下文时写“身份未生效”，不将所请求的账号当成实际身份。
   写入成功时仅简短呈现客户、跟进结果和明确已更新的字段。
 - 金额字段被隐藏时完全省略，不根据角色、备注、其他客户或合计倒推。
   `null` 写“未提供／待核实”，不可填 0；预计金额不能称为实际成交额。

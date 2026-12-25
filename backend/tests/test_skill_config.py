@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 
-from backend.tests.test_skill_package import remote_crm, package_env, run_query, successful_data
+from backend.tests.test_skill_package import remote_crm, package_env, run_query, successful_data, switched_env
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,6 +38,7 @@ def test_skill_address_precedence_and_default(tmp_path, monkeypatch):
 
 
 def test_skill_default_page_is_bounded_with_full_filtered_summary(remote_crm, package_env):
+    package_env = switched_env(remote_crm, package_env, "ceo")
     result, payload = run_query(remote_crm, package_env, "search_customers", "--user-id", "ceo")
     data = successful_data(result, payload, "ceo")
     assert data["total"] == 150

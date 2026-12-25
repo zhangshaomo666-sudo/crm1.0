@@ -1,12 +1,13 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './components/Icon.vue'
+import logo from './assets/tsingwin-logo.png'
 import CrmSidebar from './components/CrmSidebar.vue'
 import CustomerDrawer from './components/CustomerDrawer.vue'
 import CustomerForm from './components/CustomerForm.vue'
 import AuditLog from './components/AuditLog.vue'
 import { createApi, saveDownload } from './lib/api'
-import { STAGES, PRIORITIES, formatDate, formatDateTime, formatAmount, displayName, userName } from './lib/format'
+import { STAGES, PRIORITIES, TYPES, formatDate, formatDateTime, formatAmount, displayName, userName } from './lib/format'
 
 const DashboardCharts = defineAsyncComponent(() => import('./components/DashboardCharts.vue'))
 const api = createApi(() => userId.value)
@@ -21,7 +22,11 @@ const loading = ref(true)
 const loadError = ref('')
 const keyword = ref('')
 const search = ref('')
-const scopeKey = ref('all')
+const customerType = ref('')
+const ownerId = ref('')
+const departmentId = ref('')
+const overdueOnly = ref(false)
+const supportOnly = ref(false)
 const stage = ref('')
 const priority = ref('')
 const offset = ref(0)
@@ -37,64 +42,49 @@ const exporting = ref(false)
 const exportError = ref('')
 const toast = ref('')
 const mobileNav = ref(false)
-const sidebarCollapsed = ref(false)
-const sidebarCounts = ref(null)
 const createDialog = ref(null)
-let searchTimer, toastTimer, controller, detailController, exportController, countsController, refreshVersion = 0, detailVersion = 0, countsVersion = 0, resettingFilters = false
+let searchTimer, toastTimer, controller, detailController, exportController, refreshVersion = 0, detailVersion = 0, resettingFilters = false
 
-const scopeFilters = computed(() => ({
-  all: {}, agents: { customer_type: '代理' }, projects: { customer_type: '项目' }, consumers: { customer_type: 'C端' },
-  overdue: { overdue: true }, support: { need_support: true },
-})[scopeKey.value])
 const filters = computed(() => ({
-  ...scopeFilters.value,
+  customer_type: customerType.value || undefined,
   keyword: search.value.trim() || undefined,
   stage: stage.value || undefined,
   priority: priority.value || undefined,
+  owner_id: ownerId.value || undefined,
+  department_id: departmentId.value || undefined,
+  overdue: overdueOnly.value || undefined,
+  need_support: supportOnly.value || undefined,
 }))
 const canCreate = computed(() => actor.value?.permissions?.can_create_customer ?? ['company_leader', 'department_manager', 'salesperson', 'marketing'].includes(actor.value?.role))
 const amountVisible = computed(() => summary.value && Object.hasOwn(summary.value, 'estimated_amount_total'))
-const hasFilters = computed(() => Boolean(keyword.value || search.value || stage.value || priority.value) || offset.value !== 0 || pageSize.value !== 20)
+const hasFilters = computed(() => Boolean(keyword.value || Object.values(filters.value).some(value => value !== undefined)) || offset.value !== 0 || pageSize.value !== 20)
 const page = computed(() => Math.floor(offset.value / pageSize.value) + 1)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 const auditRoles = ['decision_maker', 'company_leader', 'system_admin']
 const selectedRole = computed(() => users.value.find(user => user.user_id === userId.value)?.role)
 const canAudit = computed(() => auditRoles.includes(selectedRole.value) && (actor.value?.permissions?.can_view_audit_logs ?? true))
 const canBusiness = computed(() => selectedRole.value !== 'system_admin')
-const navigationPaths = {
-  pipeline: ['工作台', '数据看板'], overdue: ['工作台', '逾期未跟进'], support: ['工作台', '技术支持协同'],
-  all: ['客户管理', '客户目录', '全部客户'], agents: ['客户管理', '客户目录', '代理客户'],
-  projects: ['客户管理', '客户目录', '项目客户'], consumers: ['客户管理', '客户目录', 'C端客户'],
-  audit: ['系统与合规', '审计日志'],
-}
-const activeNavigation = computed(() => {
-  if (activeView.value === 'pipeline') return 'pipeline'
-  if (activeView.value === 'audit') return 'audit'
-  return scopeKey.value
-})
-const breadcrumbs = computed(() => navigationPaths[activeNavigation.value])
+const ownerOptions = computed(() => users.value.filter(user =>
+  ['company_leader', 'department_manager', 'salesperson', 'marketing'].includes(user.role)))
+const workspaceTabs = computed(() => [
+  ...(canBusiness.value ? [{ key: 'customers', label: '客户列表' }, { key: 'pipeline', label: '数据看板' }] : []),
+  ...(canAudit.value ? [{ key: 'audit', label: '审计日志' }] : []),
+])
+const currentView = computed(() => workspaceTabs.value.find(tab => tab.key === activeView.value)?.label || '客户管理')
 
-function clearSidebarCounts() {
-  ++countsVersion; countsController?.abort(); sidebarCounts.value = null
-}
-async function refreshSidebarCounts() {
-  const identity = userId.value
-  if (actor.value?.user_id !== identity || actor.value.role === 'system_admin') { clearSidebarCounts(); return }
-  const version = ++countsVersion
-  countsController?.abort(); countsController = new AbortController()
-  try {
-    const data = await api.summary({}, countsController.signal)
-    if (version !== countsVersion || identity !== userId.value) return
-    // Store only navigation counts; filtered KPI and monetary data stay separate.
-    sidebarCounts.value = { total_customers: data.total_customers, overdue_count: data.overdue_count, need_support_count: data.need_support_count }
-  } catch (error) {
-    if (error.name !== 'AbortError' && version === countsVersion && identity === userId.value) sidebarCounts.value = null
-  }
-}
-function refreshSidebarOnFocus() { if (!document.hidden) refreshSidebarCounts() }
-function toggleSidebar() {
-  if (mobileNav.value) mobileNav.value = false
-  else sidebarCollapsed.value = !sidebarCollapsed.value
+function moveTab(event, index) {
+  const tabs = workspaceTabs.value
+  const nextIndex = {
+    ArrowLeft: (index + tabs.length - 1) % tabs.length,
+    ArrowRight: (index + 1) % tabs.length,
+    Home: 0,
+    End: tabs.length - 1,
+  }[event.key]
+  if (nextIndex === undefined) return
+  event.preventDefault()
+  const key = tabs[nextIndex].key
+  navigate(key)
+  document.getElementById('crm-tab-' + key)?.focus()
 }
 
 function notify(message) {
@@ -117,7 +107,6 @@ async function refresh({ clear = false } = {}) {
     const identity = await api.me(signal)
     if (version !== refreshVersion) return
     actor.value = identity
-    refreshSidebarCounts()
     if (identity.role === 'system_admin' && activeView.value !== 'audit') {
       activeView.value = 'audit'
       return
@@ -146,15 +135,23 @@ async function refresh({ clear = false } = {}) {
     try {
       const identity = await api.me(signal)
       if (version === refreshVersion) actor.value = identity
-    } catch { if (version === refreshVersion) { actor.value = null; clearSidebarCounts() } }
+    } catch { if (version === refreshVersion) { actor.value = null } }
   } finally { if (version === refreshVersion) loading.value = false }
 }
 
-async function resetFilters({ reload = true } = {}) {
-  resettingFilters = true; clearTimeout(searchTimer)
-  keyword.value = ''; search.value = ''; stage.value = ''; priority.value = ''; offset.value = 0; pageSize.value = 20; exportError.value = ''
+function clearFilters() {
+  clearTimeout(searchTimer)
+  keyword.value = ''; search.value = ''; stage.value = ''; priority.value = ''
+  customerType.value = ''; ownerId.value = ''; departmentId.value = ''
+  overdueOnly.value = false; supportOnly.value = false
+  offset.value = 0; pageSize.value = 20; exportError.value = ''
+}
+
+async function resetFilters() {
+  resettingFilters = true
+  clearFilters()
   await nextTick(); resettingFilters = false
-  if (reload && activeView.value !== 'audit') await refresh()
+  if (activeView.value !== 'audit') await refresh()
 }
 async function exportCustomers() {
   if (exporting.value) return
@@ -168,13 +165,13 @@ async function exportCustomers() {
   finally { if (identity === userId.value) exporting.value = false }
 }
 async function navigate(key) {
-  if (!Object.hasOwn(navigationPaths, key) || (key === 'audit' ? !canAudit.value : !canBusiness.value)) return
-  resettingFilters = true; clearTimeout(searchTimer); closeDetail()
-  keyword.value = ''; search.value = ''; stage.value = ''; priority.value = ''
-  scopeKey.value = ['pipeline', 'audit'].includes(key) ? 'all' : key
-  offset.value = 0; pageSize.value = 20; exportError.value = ''
-  activeView.value = key === 'pipeline' ? 'pipeline' : key === 'audit' ? 'audit' : 'customers'
+  if (!workspaceTabs.value.some(tab => tab.key === key)) return
   mobileNav.value = false
+  if (activeView.value === key) return
+  resettingFilters = true
+  closeDetail()
+  clearFilters()
+  activeView.value = key
   await nextTick(); resettingFilters = false
   await refresh({ clear: true })
 }
@@ -256,7 +253,6 @@ watch(offset, () => { if (!resettingFilters && activeView.value !== 'audit') ref
 watch(pageSize, () => { if (resettingFilters || activeView.value === 'audit') return; if (offset.value) offset.value = 0; else refresh() })
 watch(activeView, () => { if (!resettingFilters) { closeDetail(); refresh({ clear: true }) } })
 watch(userId, () => {
-  clearSidebarCounts()
   closeDetail(); showCreate.value = false; formError.value = ''; offset.value = 0
   exportController?.abort(); exporting.value = false; exportError.value = ''
   items.value = []; summary.value = null; total.value = 0; actor.value = null
@@ -265,24 +261,26 @@ watch(userId, () => {
 })
 onMounted(async () => {
   document.addEventListener('keydown', escapeKey)
-  window.addEventListener('focus', refreshSidebarOnFocus)
-  document.addEventListener('visibilitychange', refreshSidebarOnFocus)
   try {
     ;[users.value, departments.value] = await Promise.all([api.users(), api.departments()])
     if (!users.value.some(user => user.user_id === userId.value)) userId.value = users.value[0]?.user_id || 'sales_a'
     await refresh({ clear: true })
   } catch (error) { loading.value = false; loadError.value = error.message }
 })
-onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportController?.abort(); clearSidebarCounts(); clearTimeout(searchTimer); clearTimeout(toastTimer); document.removeEventListener('keydown', escapeKey); window.removeEventListener('focus', refreshSidebarOnFocus); document.removeEventListener('visibilitychange', refreshSidebarOnFocus); document.body.style.overflow = '' })
+onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportController?.abort(); clearTimeout(searchTimer); clearTimeout(toastTimer); document.removeEventListener('keydown', escapeKey); document.body.style.overflow = '' })
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
-    <CrmSidebar :active-key="activeNavigation" :counts="sidebarCounts" :can-audit="canAudit" :can-business="canBusiness" :collapsed="sidebarCollapsed" :mobile-open="mobileNav" @navigate="navigate" @toggle-collapse="toggleSidebar"/>
+  <div class="app-shell">
+    <CrmSidebar :audit-only="!canBusiness" :mobile-open="mobileNav" @navigate="navigate"/>
     <div v-if="mobileNav" class="nav-backdrop" @click="mobileNav = false"/>
     <div class="workspace">
       <header class="topbar">
-        <div class="topbar-title"><button class="icon-button mobile-menu" aria-label="打开导航" :aria-expanded="mobileNav" @click="mobileNav = !mobileNav"><Icon name="menu" :size="18"/></button><nav class="breadcrumbs" aria-label="面包屑"><ol><li v-for="(label, index) in breadcrumbs" :key="label" :class="{ 'breadcrumb-ancestor': index < breadcrumbs.length - 1 }"><h1 v-if="index === breadcrumbs.length - 1">{{ label }}</h1><span v-else>{{ label }}</span></li></ol></nav></div>
+        <div class="topbar-title">
+          <button type="button" class="icon-button mobile-menu" aria-label="打开导航" aria-controls="crm-sidebar" :aria-expanded="mobileNav" @click="mobileNav = !mobileNav"><Icon name="menu" :size="18"/></button>
+          <img class="topbar-logo" :src="logo" alt="TsingWin" width="1121" height="222" />
+          <h1>客户管理</h1>
+        </div>
         <label class="topbar-actions">
           <span class="identity-avatar" aria-hidden="true">{{ actor?.name?.slice(0, 1) || '人' }}</span>
           <span class="identity-picker">
@@ -294,6 +292,18 @@ onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportCo
         </label>
       </header>
       <main class="main-content">
+        <div class="workspace-bar">
+          <div class="workspace-tabs" role="tablist" aria-label="客户管理视图">
+            <button v-for="(tab, index) in workspaceTabs" :id="'crm-tab-' + tab.key" :key="tab.key"
+              type="button" role="tab" :aria-selected="activeView === tab.key" aria-controls="crm-view"
+              :tabindex="activeView === tab.key ? 0 : -1" @click="navigate(tab.key)" @keydown="moveTab($event, index)">{{ tab.label }}</button>
+          </div>
+          <div v-if="activeView !== 'audit' && canBusiness" class="toolbar-actions">
+            <button class="btn btn-secondary" :disabled="loading || exporting || !actor" @click="exportCustomers"><Icon :name="exporting ? 'refresh' : 'file'" :size="14" :class="{ spinning: exporting }"/>{{ exporting ? '导出中…' : '导出 CSV' }}</button>
+            <button class="btn btn-primary" :disabled="!canCreate || loading" :title="canCreate ? '新建客户档案' : '无新建权限'" @click="showCreate = true; formError = ''"><Icon name="plus" :size="16"/>新建客户</button>
+          </div>
+        </div>
+        <div id="crm-view" role="tabpanel" :aria-labelledby="'crm-tab-' + activeView" :aria-label="currentView">
         <template v-if="activeView !== 'audit'">
           <section class="kpi-grid" aria-label="客户概览" :aria-busy="loading">
             <article class="kpi-card"><div class="kpi-label">客户总数</div><div class="kpi-number">{{ loading ? '—' : summary?.total_customers ?? '—' }}<span>位</span></div></article>
@@ -304,17 +314,16 @@ onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportCo
 
           <section class="customer-workspace">
             <section class="filter-panel" aria-label="客户筛选">
-              <div class="filter-row">
-                <div class="toolbar-filters">
-                  <label class="search-field"><Icon name="search" :size="16"/><input v-model="keyword" aria-label="搜索客户" placeholder="搜索客户、联系人"/><button v-if="keyword" class="clear-search" aria-label="清空搜索" @click="keyword = ''"><Icon name="x" :size="14"/></button></label>
-                  <div class="select-wrap"><select v-model="stage" aria-label="筛选阶段"><option value="">所有阶段</option><option v-for="value in STAGES" :key="value">{{ value }}</option></select><Icon name="chevron-down" :size="14"/></div>
-                  <div class="select-wrap priority-select"><select v-model="priority" aria-label="筛选优先级"><option value="">所有优先级</option><option v-for="value in PRIORITIES" :key="value" :value="value">{{ value }}优先级</option></select><Icon name="chevron-down" :size="14"/></div>
-                  <button :class="['btn', 'reset-button', { active: hasFilters }]" :disabled="!hasFilters" @click="resetFilters">重置</button>
-                </div>
-                <div class="toolbar-actions">
-                  <button class="btn btn-secondary" :disabled="loading || exporting || !actor || actor.role === 'system_admin'" @click="exportCustomers"><Icon :name="exporting ? 'refresh' : 'file'" :size="14" :class="{ spinning: exporting }"/>{{ exporting ? '导出中…' : '导出 CSV' }}</button>
-                  <button class="btn btn-primary" :disabled="!canCreate || loading" :title="canCreate ? '新建客户档案' : '无新建权限'" @click="showCreate = true; formError = ''"><Icon name="plus" :size="16"/>新建客户</button>
-                </div>
+              <div class="toolbar-filters">
+                <label class="search-field"><Icon name="search" :size="16"/><input v-model="keyword" aria-label="搜索客户" placeholder="搜索客户、联系人"/><button v-if="keyword" type="button" class="clear-search" aria-label="清空搜索" @click="keyword = ''"><Icon name="x" :size="14"/></button></label>
+                <div class="select-wrap"><select v-model="customerType" aria-label="客户类型"><option value="">全部类型</option><option v-for="value in TYPES" :key="value">{{ value }}</option></select><Icon name="chevron-down" :size="14"/></div>
+                <div class="select-wrap"><select v-model="stage" aria-label="筛选阶段"><option value="">所有阶段</option><option v-for="value in STAGES" :key="value">{{ value }}</option></select><Icon name="chevron-down" :size="14"/></div>
+                <div class="select-wrap"><select v-model="priority" aria-label="筛选优先级"><option value="">所有优先级</option><option v-for="value in PRIORITIES" :key="value" :value="value">{{ value }}优先级</option></select><Icon name="chevron-down" :size="14"/></div>
+                <div class="select-wrap"><select v-model="ownerId" aria-label="筛选负责人"><option value="">全部负责人</option><option v-for="user in ownerOptions" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }}</option></select><Icon name="chevron-down" :size="14"/></div>
+                <div class="select-wrap"><select v-model="departmentId" aria-label="筛选部门"><option value="">全部部门</option><option v-for="department in departments" :key="department.department_id" :value="department.department_id">{{ department.name }}</option></select><Icon name="chevron-down" :size="14"/></div>
+                <label class="filter-toggle"><input v-model="overdueOnly" type="checkbox"/>逾期未跟进</label>
+                <label class="filter-toggle"><input v-model="supportOnly" type="checkbox"/>需技术支持</label>
+                <button type="button" :class="['btn', 'reset-button', { active: hasFilters }]" :disabled="!hasFilters" @click="resetFilters">重置</button>
               </div>
             </section>
             <p v-if="exportError" class="export-error" role="alert">{{ exportError }}</p>
@@ -345,6 +354,7 @@ onBeforeUnmount(() => { controller?.abort(); detailController?.abort(); exportCo
         <AuditLog v-if="activeView === 'audit' && canAudit && actor?.user_id === userId" :key="userId" :api="api" :identity="userId"/>
         <div v-else-if="activeView === 'audit' && loading" class="data-panel panel-loading"><span class="loading-spinner"></span>正在加载…</div>
         <div v-else-if="activeView === 'audit' && loadError" class="data-panel error-state" role="alert"><h3>加载失败</h3><p>{{ loadError }}</p><button class="btn btn-secondary" @click="refresh()">重新加载</button></div>
+        </div>
       </main>
     </div>
     <CustomerDrawer v-if="selectedId" :key="userId + selectedId" :customer="detail" :users="users" :departments="departments" :api="api" :actor="actor" :loading="detailLoading" :saving="saving" :error="formError" @close="closeDetail" @save-followup="addFollowup" @save-customer="saveDetail" @save-assignment="saveAssignment"/>

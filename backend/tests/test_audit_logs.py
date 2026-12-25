@@ -1,6 +1,6 @@
 """Audit access and atomicity around successful Web and AI mutations."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -46,7 +46,9 @@ def test_audit_seed_contains_both_sources_without_replacing_history(db):
 
 
 @pytest.mark.parametrize("user_id", ["chairman", "ceo", "sysadmin"])
-def test_audit_authorized_roles_can_read_paginated_records(client, auth, user_id):
+def test_audit_authorized_roles_can_read_paginated_records(client, auth, user_id, request):
+    if user_id == "chairman":
+        request.getfixturevalue("legacy_chairman")
     response = client.get("/api/audit-logs?limit=2&offset=1", headers=auth(user_id))
     assert response.status_code == 200, response.text
     body = response.json()
@@ -75,6 +77,38 @@ def test_audit_requires_identity_and_filters_source(client, db, auth):
     assert all(row["source"] == "ai_skill" for row in response.json()["items"])
     assert client.get("/api/audit-logs?source=unknown", headers=auth("sysadmin")).status_code == 422
     assert client.get("/api/audit-logs?limit=0", headers=auth("sysadmin")).status_code == 422
+
+
+def test_audit_operation_time_uses_inclusive_utc_boundaries_before_pagination(client, db, auth):
+    records = db.scalars(select(AuditLog).order_by(AuditLog.id).limit(5)).all()
+    start = datetime(2026, 12, 20)
+    end = datetime(2026, 12, 20, 23, 59, 59, 999999)
+    timestamps = (start - timedelta(microseconds=1), start, end, end + timedelta(microseconds=1), start)
+    for row, timestamp in zip(records, timestamps):
+        row.created_at = timestamp
+        row.source = "web"
+        row.action = "update_customer"
+        row.summary = "操作时间筛选样本"
+    records[-1].source = "ai_skill"
+    db.commit()
+    params = {
+        "created_from": "2026-12-20T08:00:00+08:00", "created_to": end.isoformat() + "Z",
+        "source": "web", "action": "update_customer", "keyword": records[0].summary, "limit": 1, "offset": 1,
+    }
+    response = client.get("/api/audit-logs", params=params, headers=auth("ceo"))
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 2
+    assert [row["id"] for row in response.json()["items"]] == [records[1].id]
+    response = client.get("/api/audit-logs", params=params | {"offset": 0}, headers=auth("sysadmin"))
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()["items"]] == [records[2].id]
+    assert client.get("/api/audit-logs", params=params, headers=auth("sales_a")).status_code == 403
+    invalid = client.get("/api/audit-logs", params={"created_from": "invalid"}, headers=auth("ceo"))
+    assert invalid.status_code == 422
+    inverted = client.get("/api/audit-logs", params={
+        "created_from": "2026-12-21T00:00:00Z", "created_to": end.isoformat() + "Z",
+    }, headers=auth("ceo"))
+    assert inverted.status_code == 422 and inverted.json()["detail"] == "审计开始时间不能晚于结束时间"
 
 
 def test_three_web_writes_record_server_identity_and_target(client, db, auth):
@@ -161,7 +195,7 @@ def test_bad_source_and_validation_failure_produce_no_audit(client, db, auth):
     assert count(db, AuditLog) == TOTAL_AUDIT_LOGS
 
 
-@pytest.mark.parametrize("operation", ["create", "update", "followup"])
+@pytest.mark.parametrize("operation", ["create", "update", "followup", "ai_create", "ai_update"])
 def test_audit_insertion_failure_rolls_back_whole_business_transaction(db, monkeypatch, operation):
     def fail(*args, **kwargs):
         raise RuntimeError("audit storage unavailable")
@@ -173,10 +207,12 @@ def test_audit_insertion_failure_rolls_back_whole_business_transaction(db, monke
     old_name, old_time, old_remark = original.customer_name, original.last_followup_at, original.remark
     before = tuple(count(db, model) for model in (Customer, FollowupLog, AuditLog))
     with pytest.raises(RuntimeError, match="audit storage"):
-        if operation == "create":
-            create_customer(db, actor, CustomerCreate(**customer_payload()))
-        elif operation == "update":
-            update_customer(db, actor, original.customer_id, CustomerUpdate(customer_name="不应保留"))
+        if operation in {"create", "ai_create"}:
+            create_customer(db, actor, CustomerCreate(**customer_payload()),
+                            source="ai_skill" if operation == "ai_create" else "web", confirmed=True)
+        elif operation in {"update", "ai_update"}:
+            update_customer(db, actor, original.customer_id, CustomerUpdate(customer_name="不应保留"),
+                            source="ai_skill" if operation == "ai_update" else "web")
         else:
             add_followup(db, actor, original.customer_id, FollowupCreate(**followup_payload()), source="ai_skill")
     db.expire_all()

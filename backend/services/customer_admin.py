@@ -56,6 +56,8 @@ def check_duplicates(session: Session, actor: User, *, name=None, phone=None, ex
 
 def update_assignment(session: Session, actor: User, customer_id: str, payload: CustomerAssignment, *, source="web") -> dict:
     validate_source(source)
+    if source == "ai_skill":
+        raise ForbiddenError("AI 不允许配置负责人或协作人")
     if not can_assign_customer(actor):
         raise ForbiddenError("当前角色无负责人或协作人配置权限")
     if actor.role == Role.SYSTEM_ADMIN:

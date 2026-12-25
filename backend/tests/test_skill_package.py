@@ -1,7 +1,7 @@
 """Verify the upload package and its dependency-free HTTP client end to end."""
 
 import ast
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
 import pytest
@@ -21,10 +21,12 @@ from backend.core.config import Settings
 from backend.core.database import create_tables
 from backend.main import create_app
 from backend.models import Customer, FollowupLog, FollowupMethod, FollowupResult
-from backend.seed_data import seed_database
+from backend.models.enums import TERMINAL_STAGES
+from backend.seed_data import BASE_DATE, seed_database
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+TEST_SWITCH_PIN = "local-test-operator"
 PACKAGE_ROOT = PROJECT_ROOT / "dist" / "crm-skill"
 QUERY_SCRIPT = PACKAGE_ROOT / "scripts" / "crm_query.py"
 PACKAGE_ZIP = PROJECT_ROOT / "dist" / "crm-skill.zip"
@@ -36,9 +38,18 @@ def remote_crm(tmp_path_factory):
     workdir = tmp_path_factory.mktemp("upload-http")
     settings = Settings(
         database_url=f"sqlite:///{(workdir / 'crm.sqlite3').as_posix()}",
-        host="127.0.0.1", port=8000, demo_auth_enabled=True, _env_file=None,
+        host="127.0.0.1", port=8000, demo_auth_enabled=True, ai_role_switch_strict=True,
+        demo_switch_pin=TEST_SWITCH_PIN, _env_file=None,
     )
     application = create_app(settings)
+    audit_requests = []
+
+    @application.middleware("http")
+    async def capture_audit_requests(request, call_next):
+        if request.url.path == "/api/audit-logs":
+            audit_requests.append((request.method, request.headers.get("X-User-Id"), dict(request.query_params)))
+        return await call_next(request)
+
     create_tables(application.state.engine)
     with application.state.session_factory() as session:
         seed_database(session)
@@ -59,7 +70,7 @@ def remote_crm(tmp_path_factory):
         }
         support_ids = {
             customer.customer_id for customer in customers
-            if customer.need_support and customer.support_assignee_id == "presales"
+            if customer.need_support and customer.support_assignee_id == "presales" and customer.stage not in TERMINAL_STAGES
         }
         info = {
             "own_id": first.customer_id, "own_name": first.customer_name,
@@ -71,7 +82,7 @@ def remote_crm(tmp_path_factory):
                 customer.last_followup_at.date() == first.last_followup_at.date()
                 for customer in customers
             ),
-            "all_count": len(customers), "workdir": workdir,
+            "all_count": len(customers), "workdir": workdir, "audit_requests": audit_requests,
         }
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -89,6 +100,13 @@ def remote_crm(tmp_path_factory):
         assert server.started, "Temporary FastAPI test server failed to start"
         with urlopen(info["base_url"] + "/health", timeout=2) as response:
             assert json.load(response)["status"] == "ok"
+        info["switch_tokens"] = {}
+        for user in ("ceo", "sysadmin", "presales", "marketing"):
+            request = Request(info["base_url"] + "/api/demo/switch-tokens",
+                              data=json.dumps({"target_user_id": user, "reason": "HTTP test fixture"}).encode(),
+                              headers={"X-Demo-Switch-Pin": TEST_SWITCH_PIN, "Content-Type": "application/json"})
+            with urlopen(request, timeout=5) as response:
+                info["switch_tokens"][user] = json.load(response)
         yield info
     finally:
         server.should_exit = True
@@ -103,6 +121,7 @@ def package_env(remote_crm):
     environment.update({
         "CRM_API_BASE_URL": remote_crm["base_url"],
         "CRM_USER_ID": "sales_a",
+        "CRM_SWITCH_TOKEN": "",
         "PYTHONUTF8": "1",
     })
     return environment
@@ -130,6 +149,10 @@ def successful_data(result, payload, user_id="sales_a"):
     assert payload["context"]["as_of_date"]
     assert payload["context"]["timezone"] == "UTC"
     return payload["data"]
+
+
+def switched_env(remote_crm, environment, user_id):
+    return {**environment, "CRM_SWITCH_TOKEN": remote_crm["switch_tokens"][user_id]["token"]}
 
 
 def assert_no_amount(value):
@@ -198,6 +221,7 @@ def test_upload_client_respects_detail_rbac(remote_crm, package_env):
 
 @pytest.mark.parametrize("command", ["search_customers", "get_customer_detail", "get_pipeline_summary"])
 def test_upload_client_presales_never_receives_amount(remote_crm, package_env, command):
+    package_env = switched_env(remote_crm, package_env, "presales")
     arguments = ["--user-id", "presales", command]
     if command == "get_customer_detail":
         arguments.extend(["--customer-id", remote_crm["support_id"]])
@@ -207,6 +231,7 @@ def test_upload_client_presales_never_receives_amount(remote_crm, package_env, c
 
 
 def test_upload_client_date_range_reaches_server_aggregation(remote_crm, package_env):
+    package_env = switched_env(remote_crm, package_env, "ceo")
     date_filter = remote_crm["date_filter"]
     result, payload = run_query(
         remote_crm, package_env, "get_pipeline_summary", "--user-id", "ceo",
@@ -216,6 +241,93 @@ def test_upload_client_date_range_reaches_server_aggregation(remote_crm, package
     assert data["date_range"] == {"start": date_filter, "end": date_filter}
     assert data["total_customers"] == remote_crm["date_count"]
     assert 0 < data["total_customers"] < remote_crm["all_count"]
+
+
+def test_upload_audit_logs_passes_filters_and_offset_to_read_only_endpoint(remote_crm, package_env):
+    token = remote_crm["switch_tokens"]["ceo"]
+    package_env["CRM_SWITCH_TOKEN"] = "tok_" + "x" * 43
+    day = (BASE_DATE - timedelta(days=1)).isoformat()
+    result, payload = run_query(
+        remote_crm, package_env, "audit-logs", "--user-id", "ceo",
+        "--switch-token", token["token"],
+        "--start-date", day, "--end-date", day, "--source", "ai_skill",
+        "--action", "add_followup", "--keyword", "新增跟进记录", "--limit", "1", "--offset", "1",
+    )
+    data = successful_data(result, payload, "ceo")
+    assert payload["context"]["authentication"] == {"method": "switch_token", "token_id": token["token_id"]}
+    assert token["token"] not in result.stdout and token["token"] not in result.stderr
+    assert data["date_range"] == {"start": day, "end": day}
+    assert data["limit"] == data["offset"] == 1 and data["total"] > 1
+    row, = data["items"]
+    assert row["source"] == "ai_skill" and row["created_at"].startswith(day)
+    assert "新增跟进记录" in row["summary"]
+    assert remote_crm["audit_requests"][-1] == ("GET", "ceo", {
+        "created_from": day + "T00:00:00Z", "created_to": day + "T23:59:59.999999Z",
+        "source": "ai_skill", "action": "add_followup", "keyword": "新增跟进记录", "limit": "1", "offset": "1",
+    })
+
+
+def test_upload_audit_logs_recent_days_and_default_limit(remote_crm, package_env):
+    package_env = switched_env(remote_crm, package_env, "sysadmin")
+    before = datetime.now(timezone.utc).date()
+    result, payload = run_query(remote_crm, package_env, "audit-logs", "--user-id", "sysadmin", "--days", "7")
+    data = successful_data(result, payload, "sysadmin")
+    end = datetime.fromisoformat(data["date_range"]["end"]).date()
+    assert before <= end <= datetime.now(timezone.utc).date()
+    assert data["date_range"]["start"] == (end - timedelta(days=6)).isoformat()
+    assert data["limit"] == 15 and data["offset"] == 0
+    assert all(data["date_range"]["start"] <= row["created_at"][:10] <= end.isoformat() for row in data["items"])
+
+
+def test_upload_audit_logs_does_not_retry_or_elevate_default_identity(remote_crm, package_env):
+    package_env["CRM_USER_ID"] = ""
+    package_env["CRM_DEMO_USER_ID"] = "ceo"
+    before = len(remote_crm["audit_requests"])
+    result, payload = run_query(remote_crm, package_env, "audit-logs", "--days", "7")
+    assert result.returncode == 1 and payload["ok"] is False
+    assert payload["error"]["code"] == "FORBIDDEN" and "data" not in payload
+    assert payload["context"]["user_id"] == "sales_a"
+    assert [(method, actor) for method, actor, _ in remote_crm["audit_requests"][before:]] == [("GET", "sales_a")]
+
+
+def test_upload_rejects_target_without_token_before_http(remote_crm, package_env):
+    package_env["CRM_API_BASE_URL"] = "invalid http endpoint"
+    result, payload = run_query(remote_crm, package_env, "audit-logs", "--user-id", "ceo")
+    assert result.returncode == 1 and payload["error"]["code"] == "FORBIDDEN"
+    assert "--switch-token" in payload["error"]["message"]
+    assert "context" not in payload
+
+
+def test_operator_helper_issues_and_revokes_over_http_without_printing_pin(remote_crm, package_env):
+    entry = PROJECT_ROOT / "scripts/issue_switch_token.py"
+    environment = {**package_env, "DEMO_SWITCH_PIN": TEST_SWITCH_PIN}
+
+    def call(*args):
+        result = subprocess.run([sys.executable, str(entry), *args], env=environment,
+                                capture_output=True, text=True, encoding="utf-8", timeout=20)
+        assert TEST_SWITCH_PIN not in result.stdout and TEST_SWITCH_PIN not in result.stderr
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    issued = call("issue", "--target", "ceo", "--reason", "校验操作命令", "--ttl", "5")
+    assert issued["target_user_id"] == "ceo" and issued["token"].startswith("tok_")
+    revoked = call("revoke", "--token-id", issued["token_id"])
+    assert revoked["token_id"] == issued["token_id"] and "token" not in revoked
+    result, data = run_query(remote_crm, package_env, "audit-logs", "--user-id", "ceo", "--switch-token", issued["token"])
+    assert result.returncode == 1 and data["error"]["code"] == "FORBIDDEN"
+    assert issued["token"] not in result.stdout and issued["token"] not in result.stderr
+
+
+@pytest.mark.parametrize("dates", [
+    ("--start-date", "2026-12-20"),
+    ("--start-date", "2026-12-21", "--end-date", "2026-12-20"),
+    ("--days", "7", "--start-date", "2026-12-20", "--end-date", "2026-12-21"),
+])
+def test_upload_audit_logs_rejects_invalid_date_filters_without_querying(remote_crm, package_env, dates):
+    before = len(remote_crm["audit_requests"])
+    result, payload = run_query(remote_crm, package_env, "audit-logs", "--user-id", "ceo", *dates)
+    assert result.returncode == 1 and payload["error"]["code"] == "INVALID_ARGUMENT"
+    assert len(remote_crm["audit_requests"]) == before
 
 
 def test_upload_client_defaults_to_sales_a_without_configured_identity(remote_crm, package_env):
@@ -266,6 +378,7 @@ def test_upload_archive_has_one_root_skill_and_matches_directory(tmp_path):
     expected = {
         path.relative_to(PACKAGE_ROOT).as_posix(): path.read_bytes()
         for path in PACKAGE_ROOT.rglob("*") if path.is_file()
+        and path.relative_to(PACKAGE_ROOT).as_posix() not in {"config.json", "scripts/config.json"}
     }
     assert "scripts/crm_query.py" in expected
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in expected)
@@ -275,6 +388,7 @@ def test_upload_archive_has_one_root_skill_and_matches_directory(tmp_path):
         assert len(names) == len(set(names))
         assert sorted(name for name in names if PurePosixPath(name).name == "SKILL.md") == ["SKILL.md"]
         assert set(names) == set(expected)
+        assert not any(PurePosixPath(name).name in {".env", "config.json"} for name in names)
         for name in names:
             relative = PurePosixPath(name)
             assert not relative.is_absolute() and ".." not in relative.parts and "\\" not in name

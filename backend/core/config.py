@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     app_name: str = "CRM Backend"
     demo_auth_enabled: bool = False
     crm_demo_user_id: str | None = None
+    ai_role_switch_strict: bool = True
+    demo_switch_pin: SecretStr = SecretStr("")
+    demo_switch_ttl_minutes: int = Field(default=15, ge=1, le=60)
+    ai_default_user_id: str = Field(default="sales_a", min_length=1, max_length=36)
 
     @field_validator("database_url")
     @classmethod

@@ -55,8 +55,8 @@ def _own_customer(db, user_id="sales_a"):
 def test_seed_covers_roles_categories_and_is_idempotent(db):
     users = list(db.scalars(select(User)).all())
     customers = _all_customers(db)
-    assert {user.role for user in users} == set(Role)
-    assert len(customers) >= 15
+    assert {user.role for user in users} == set(Role) - {Role.DECISION_MAKER}
+    assert len(users) == 7 and len(customers) == 150
     assert {customer.customer_type.value for customer in customers} == {"代理", "项目", "C端"}
     assert db.scalar(select(func.count()).select_from(FollowupLog)) >= 30
     counts_before = tuple(
@@ -91,12 +91,14 @@ def test_disabled_user_cannot_access_customer_data(client, db, auth):
 
 
 @pytest.mark.parametrize("user_id", ["chairman", "ceo"])
-def test_company_roles_can_read_all_customers(client, db, auth, user_id):
+def test_company_roles_can_read_all_customers(client, db, auth, user_id, request):
+    if user_id == "chairman":
+        request.getfixturevalue("legacy_chairman")
     expected = {customer.customer_id for customer in _all_customers(db)}
     assert _ids(client.get("/api/customers", params={"limit": 200}, headers=auth(user_id))) == expected
 
 
-def test_department_manager_sees_descendants_but_not_other_departments(client, db, auth):
+def test_department_manager_sees_descendants_but_not_other_departments(client, db, auth, sales_subdepartment):
     manager = db.get(User, "sales_director")
     departments = list(db.scalars(select(Department)).all())
     allowed = {manager.department_id}
@@ -193,6 +195,22 @@ def test_support_access_is_removed_when_request_is_closed(client, db, auth):
     assert client.get(f"/api/customers/{customer.customer_id}", headers=auth("presales")).status_code == 404
 
 
+@pytest.mark.parametrize("stage", ["成交", "搁置", "流失"])
+def test_terminal_stage_revokes_support_scope_even_with_assignee_retained(client, auth, stage):
+    path = "/api/customers/cust-001"
+    support_headers = auth("presales")
+    assert client.get(path, headers=support_headers).status_code == 200
+    updated = client.patch(path, headers=auth("sales_a"), json={"stage": stage})
+    assert updated.status_code == 200 and updated.json()["support_assignee_id"] == "presales"
+    assert client.get(path, headers=support_headers).status_code == 404
+    assert "cust-001" not in _ids(client.get("/api/customers?limit=200", headers=support_headers))
+    assert "cust-001" not in client.get("/api/customers/export", headers=support_headers).text
+    payload = _followup_payload()
+    assert client.post(path + "/followups", headers=support_headers, json=payload).status_code == 404
+    assert client.post(path + "/followups", headers={**support_headers, "X-Client-Source": "ai_skill"},
+                       json=payload).status_code == 403
+
+
 def test_marketing_sees_only_own_leads_with_no_amount_or_write_permission(client, db, auth):
     expected = {customer.customer_id for customer in _all_customers(db) if customer.created_by_id == "marketing"}
     assert expected
@@ -215,7 +233,9 @@ def test_system_admin_has_no_business_data_access(client, auth, path):
 
 
 @pytest.mark.parametrize("user_id", ["chairman", "ceo", "sales_director", "sales_a", "sales_b", "presales", "marketing"])
-def test_dashboard_uses_same_visibility_scope_as_customer_list(client, db, auth, user_id):
+def test_dashboard_uses_same_visibility_scope_as_customer_list(client, db, auth, user_id, request):
+    if user_id == "chairman":
+        request.getfixturevalue("legacy_chairman")
     listed = client.get("/api/customers", params={"limit": 200}, headers=auth(user_id))
     visible_ids = _ids(listed)
     response = client.get("/api/dashboard/summary", headers=auth(user_id))
@@ -407,7 +427,8 @@ def test_direct_services_reuse_customer_scope_and_field_permissions(db):
         if customer.owner_id == salesperson.user_id
         or any(user.user_id == salesperson.user_id for user in customer.collaborators)
     }
-    listed = list_customers(db, salesperson, CustomerFilters())
+    listed = list_customers(db, salesperson, CustomerFilters(), limit=200)
+    assert listed["total"] == len(expected)
     assert {customer["customer_id"] for customer in listed["items"]} == expected
     outsider = next(customer for customer in _all_customers(db) if customer.customer_id not in expected)
     with pytest.raises(NotFoundError):
@@ -482,7 +503,7 @@ def test_inverted_followup_filter_date_range_is_rejected(client, auth):
     assert response.status_code == 422
 
 
-def test_chairman_annotations_cannot_change_customer_stage(client, db, auth):
+def test_chairman_annotations_cannot_change_customer_stage(client, db, auth, legacy_chairman):
     customer = _own_customer(db)
     original_stage = customer.stage
     response = client.post(
@@ -494,7 +515,7 @@ def test_chairman_annotations_cannot_change_customer_stage(client, db, auth):
     assert customer.stage == original_stage
 
 
-def test_chairman_can_annotate_without_changing_owner_followup_plan(client, db, auth):
+def test_chairman_can_annotate_without_changing_owner_followup_plan(client, db, auth, legacy_chairman):
     customer = _own_customer(db)
     original_date = customer.next_followup_at
     original_time = customer.last_followup_at

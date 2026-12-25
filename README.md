@@ -50,7 +50,7 @@ flowchart LR
   Web[Vue 3 + ECharts] -->|HTTP / X-User-Id| API[FastAPI api/]
   Skill[独立 Skill / urllib] -->|HTTP / ai_skill| API
   MCP[MCP / CLI] -->|查询| Services[services/]
-  MCP -->|受控追加跟进 HTTP| API
+  MCP -->|受控写入 HTTP| API
   API --> RBAC[core/ 统一 RBAC]
   RBAC --> Services
   Services --> ORM[models/ SQLAlchemy]
@@ -70,12 +70,12 @@ start_demo.ps1        Windows 一键启动
 ## 演示数据与重置
 
 确定性数据使用 `random.Random(20261222)` 和基准日 **2026-12-22**。
-新建干净演示库含 **18 个账号、150 条客户、540 条跟进、36 条审计**。
-保留原 10 个账号及 `cust-001`～`cust-015` 锚点客户的 ID、归属和核心协作关系。演示客户使用自然风格的虚构名称。
+方案 B 演示库含 **7 个账号、150 条客户、540 条跟进、36 条审计**。
+`cust-001`～`cust-015` 保留稳定 ID、客户名称与重点业务场景。联系人和联系方式均为虚构或脱敏值。
 
-- 销售一部沿用 `sales` 部门 ID，并包含 `sales_east` 子部门。
-- 销售二部沿用 `operations` 部门 ID。两个销售部门负责人互不跨部查看客户。
-- 八名业务员为 `sales_a`～`sales_h`；支持人员与市场人员也有独立角色。
+- 唯一销售部门为销售部（`sales`）。周总监管辖业务员 A/B，每人负责 72 条，并有双向协作样本。
+- 剩余 6 条是市场部（`operations`）的未分配线索。市场也可只读查看自己录入后已分配给销售的线索。
+- 20 条在办技术支持均指派给 `presales`。支持关闭或客户进入成交、搁置、流失后，售前失去该档案的访问权限。
 - 类型：项目 45、代理 55、C端 50。阶段分布为 30 / 28 / 24 / 18 / 12 / 18 / 10 / 10。
 - 基准日有约 30 条近七天跟进、22 条非终态逾期客户、20 条需支持客户。
 - 时间戳存储 UTC，前端显示北京时间；逾期按当前 UTC 日期动态判断。
@@ -90,7 +90,7 @@ start_demo.ps1        Windows 一键启动
 ```
 
 重置工具先创建新库并校验数量，再备份原库为带时间戳的 `.bak-*` 文件后替换；
-没有 `--yes` 时要求交互输入 `RESET`。可用 `--database-url` 显式指定测试数据库。
+没有 `--yes` 时要求交互输入 `RESET`。可用 `--database-url sqlite:///data/crm.db` 显式指定本地演示库，跳过读取后端环境文件。
 备份、SQLite 文件及本地配置均被 `.gitignore` 排除。
 
 ## RBAC 与演示账号
@@ -100,13 +100,13 @@ HTTP 请求携带 `X-User-Id`；来源 `X-Client-Source` 为 `web` 或 `ai_skill
 
 | 角色 / 账号示例 | 客户范围 | 主档 / 跟进 | 分配负责人和协作人 | 审计 |
 | --- | --- | --- | --- | --- |
-| 决策层 `chairman` | 全公司 | 主档只读；可追加批示 | 允许 | 允许 |
-| 公司负责人 `ceo` | 全公司 | 可编辑 / 跟进 | 允许 | 允许 |
-| 部门负责人 `sales_director`、`sales_director_b` | 本部及子部门 | 范围内编辑 / 跟进 | 仅本部及子部门 | 禁止 |
-| 一线 `sales_a`～`sales_h` | 本人及显式协作 | 本人可编辑 / 跟进；协作只读且隐藏金额 | 禁止 | 禁止 |
-| 售前 `presales` 等 | 指派给本人的支持客户 | Web 可技术反馈；AI 写入禁止；金额隐藏 | 禁止 | 禁止 |
-| 市场 `marketing` 等 | 自己录入的线索 | 未分配前可编辑；跟进禁止；金额隐藏 | 禁止 | 禁止 |
-| 系统管理员 `sysadmin` | 无普通业务读取权限 | 不可编辑主档 / 跟进 | 管理入口允许分配，不返回敏感业务资料 | 允许 |
+| 林总经理 `ceo` | 全公司 150 位客户 | 可建档 / 编辑 / 跟进 | 可跨部门 | 查看及导出 |
+| 周总监 `sales_director` | 销售部及下属范围 | 范围内建档 / 编辑 / 跟进 | 部门范围内 | 禁止 |
+| 业务员A `sales_a`（AI 默认） | 本人及显式协作 | 本人可建档 / 编辑 / 跟进；协作只读且隐藏金额 | 禁止 | 禁止 |
+| 业务员B `sales_b` | 本人及显式协作 | 本人可建档 / 编辑 / 跟进；协作只读且隐藏金额 | 禁止 | 禁止 |
+| 售前支持 `presales` | 指派给本人的在办支持 | Web 技术反馈；AI 禁写；联系方式脱敏、金额隐藏 | 禁止 | 禁止 |
+| 市场专员 `marketing` | 本人录入的线索 | Web 可自建；仅可编辑未分配线索；金额隐藏且禁改 | 禁止 | 禁止 |
+| 系统管理员 `sysadmin` | 无业务数据权限 | 主档和跟进禁写 | 使用授权分配接口 | 查看及导出 |
 
 客户导出与列表使用同一权限范围；审计导出与审计页面使用同一权限。
 所有 CSV 为 UTF-8 BOM、CRLF/RFC 4180 格式，含时间戳文件名及公式注入转义。
@@ -128,7 +128,7 @@ HTTP 请求携带 `X-User-Id`；来源 `X-Client-Source` 为 `web` 或 `ai_skill
 | `GET /api/audit-logs`、`GET /api/audit-logs/export` | 日志与 CSV；支持来源 / 动作 / 关键词 |
 | `GET /api/health` | 服务、数据库连通性及四类记录数 |
 
-新建与编辑前执行查重，重复是提醒而不是数据库唯一约束。用户可确认继续保存。
+Web 新建与改名/改联系方式前查重，用户可确认继续保存。AI 新建须显式确认，服务端发现重复时拒绝。
 审计中的字段差异使用 `changes_json` 存储，并向前端提供解析结果；旧库启动时自动补列。
 日志展示及导出按访问者处理敏感差异字段。
 
@@ -156,8 +156,22 @@ python dist/crm-skill/scripts/crm_query.py search_customers --limit 15
 未指定身份时默认 `sales_a`。查询默认只返回 15 条，响应同时包含当前完整匹配范围的
 客户数、逾期数和需支持数；AI 输出不超过 15 行、6 列，并标注当前身份、分页与总量。
 可用 `--offset` 翻页或先按条件细查。
+涉及自建客户管理、演示 CRM、八阶段漏斗、150 条演示客户或 `sales_a` 时，使用本 Skill 的 `crm_query.py`，勿路由至平台内置“MINI 企业”CRM。CRM 与 SRM 身份不互通。
 
-仅允许 AI 追加跟进和明确指定的阶段 / 下次日期修改，不暴露删除、转派或任意主档修改。
+### AI 短时身份切换
+
+AI 通道默认只允许 `sales_a` 直接操作。通过后端私下配置 `DEMO_SWITCH_PIN` 后，可在本机使用以下命令为明确的目标账号签发令牌。有效期默认 15 分钟，单次最多 60 分钟。
+
+```powershell
+.\.venv\Scripts\python.exe scripts/issue_switch_token.py issue --target ceo --reason "演示审计查询" --ttl 15
+python dist/crm-skill/scripts/crm_query.py audit-logs --user-id ceo --switch-token "<签发返回的 token>" --days 7 --limit 10
+.\.venv\Scripts\python.exe scripts/issue_switch_token.py revoke --token-id "<签发返回的 token_id>"
+```
+
+PIN 留空会禁用签发和吊销。令牌绑定 CRM 账号，后端只存哈希。签发、吊销及持令牌的业务变更通过 `switch_token_id` 关联审计。共享 PIN 的审计事件以“演示令牌管理员”记录认证方式，`target_user_id` 标记令牌对应账号。
+严格模式适用于 `X-Client-Source: ai_skill` 和本地 AI 工具。Web 演示切换保留，因此此环境应仅供可信演示入口使用。
+
+AI 支持追加跟进、经确认且查重的新建及按 ID 编辑白名单字段。负责人转派和物理删除不开放给 AI。
 Skill 会按原文推断跟进结果；明确的用户结果优先，不能借推断擅自改变阶段。
 
 ```powershell

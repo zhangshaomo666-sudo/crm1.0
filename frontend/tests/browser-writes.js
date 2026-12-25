@@ -32,26 +32,24 @@ async (page) => {
   check((await row.innerText()).includes('2027-01-10'), 'Next followup in list')
   check((await row.innerText()).includes('高'), 'Edited priority in list')
   const scope = await (await page.request.get(new URL('/api/dashboard/summary', page.url()).href, { headers: { 'X-User-Id': 'sales_a' } })).json()
-  await page.waitForFunction(expected => {
-    const fields = { total: 'total_customers', overdue: 'overdue_count', support: 'need_support_count' }
-    return Object.entries(fields).every(([badge, field]) => document.querySelector(`[data-testid="sidebar-count-${badge}"]`)?.textContent.trim() === String(expected[field]))
-  }, scope)
-  await page.getByRole('button', { name: '代理客户', exact: true }).click()
-  await page.waitForFunction(() => !document.querySelector('.table-loading'))
-  check(await page.getByTestId('sidebar-count-total').innerText() === String(scope.total_customers), 'Sidebar total remains scoped to all visible customers')
+  await page.waitForFunction(expected => [...document.querySelectorAll('.kpi-number')].slice(0, 3)
+    .every((element, index) => element.textContent.trim() === `${expected[index]}位`), [scope.total_customers, scope.overdue_count, scope.need_support_count])
+  const agencies = await (await page.request.get(new URL('/api/customers?' + new URLSearchParams({ customer_type: '代理' }), page.url()).href, { headers: { 'X-User-Id': 'sales_a' } })).json()
+  await page.getByRole('combobox', { name: '客户类型', exact: true }).selectOption('代理')
+  await page.waitForFunction(total => document.querySelector('.kpi-number')?.textContent.trim() === `${total}位`, agencies.total)
   await page.getByRole('combobox', { name: '账号' }).selectOption('sysadmin')
-  await page.getByRole('heading', { name: '审计日志', exact: true }).waitFor()
+  await page.getByRole('tab', { name: '审计日志', exact: true, selected: true }).waitFor()
   check(await page.locator('.customer-table').count() === 0, 'Admin no stale customer data')
   await page.getByRole('combobox', { name: '账号' }).selectOption('ceo')
-  await page.getByRole('button', { name: '全部客户', exact: true }).click()
+  await page.getByRole('tab', { name: '客户列表', exact: true }).click()
   const company = await (await page.request.get(new URL('/api/customers?limit=1', page.url()).href, { headers: { 'X-User-Id': 'ceo' } })).json()
   await page.waitForFunction(total => document.querySelector('.kpi-number')?.textContent.trim() === total + '位', company.total)
   await page.getByRole('button', { name: '下一页', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('.page-current')?.textContent === '2')
-  await page.getByRole('button', { name: '数据看板', exact: true }).click()
+  await page.getByRole('tab', { name: '数据看板', exact: true }).click()
   await page.locator('[data-testid="stage-funnel"] canvas').waitFor()
   check(await page.locator('[data-testid="owner-performance"] canvas').count() > 0, 'Pipeline rendered')
-  await page.getByRole('button', { name: '全部客户', exact: true }).click()
+  await page.getByRole('tab', { name: '客户列表', exact: true }).click()
   await page.setViewportSize({ width: 390, height: 844 })
   check(await page.getByRole('button', { name: '打开导航' }).isVisible(), 'Mobile navigation available')
   const metrics = await page.evaluate(() => ({
@@ -61,5 +59,5 @@ async (page) => {
   }))
   check(metrics.scrollWidth <= metrics.width, 'No horizontal document overflow on mobile')
   check(metrics.bodyTextMinimum >= 12, 'Minimum text size')
-  return { created: true, followedUp: true, edited: true, liveSidebarCounts: true, staleDataCleared: true, pagination: true, pipeline: true, mobile: metrics }
+  return { created: true, followedUp: true, edited: true, liveCounts: true, staleDataCleared: true, pagination: true, pipeline: true, mobile: metrics }
 }

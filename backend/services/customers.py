@@ -11,11 +11,9 @@ from backend.core.rbac import (
     serialize_followup,
     visible_customers_statement,
 )
-from backend.models import Customer, CustomerStage, FollowupLog, User
+from backend.models import Customer, FollowupLog, User
+from backend.models.enums import TERMINAL_STAGES
 from backend.schemas import CustomerFilters
-
-
-TERMINAL_STAGES = (CustomerStage.WON, CustomerStage.ON_HOLD, CustomerStage.LOST)
 
 
 def overdue_condition():
