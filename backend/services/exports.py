@@ -8,10 +8,10 @@ import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from backend.core.rbac import serialize_customer
 from backend.models import AuditLog, Customer
 from backend.services.audit import audit_statement, serialize_audit
-from backend.services.customers import filtered_customers_statement
+from backend.services.customers import CUSTOMER_ORDER, filtered_customers_statement
+from backend.services.serialization import serialize_customer
 
 
 def safe_cell(value):
@@ -42,16 +42,19 @@ def csv_chunks(headers, rows):
 def customer_export_rows(session: Session, actor, filters):
     statement = filtered_customers_statement(session, actor, filters).options(
         selectinload(Customer.owner), selectinload(Customer.collaborators)
-    ).order_by(Customer.customer_id)
+    ).order_by(*CUSTOMER_ORDER)
     headers = ["客户ID", "客户名称", "类型", "联系人", "电话", "负责人", "阶段", "优先级",
-               "预计金额（万元）", "需支持", "支持事项", "最近跟进", "下次跟进", "来源", "备注"]
+               "预计金额（万元）", "签约金额（万元）", "已回款（万元）", "首次签约", "交付状态", "高优标签", "高优备注",
+               "需支持", "支持事项", "建档时间", "最近跟进", "下次跟进", "来源", "备注"]
     def rows():
         for customer in session.scalars(statement.execution_options(yield_per=100)):
             safe = serialize_customer(actor, customer)
-            yield [safe["customer_id"], safe["customer_name"], safe["customer_type"], safe["contact_name"],
-                   safe["contact_info"], customer.owner.name, safe["stage"], safe["priority"],
-                   safe.get("estimated_amount", ""), "是" if safe["need_support"] else "否", safe["support_detail"],
-                   safe["last_followup_at"], safe["next_followup_at"], safe["source_channel"], safe["remark"]]
+            yield [safe["customer_id"], safe["customer_name"], safe["customer_type"], safe.get("contact_name"),
+                   safe.get("contact_info"), customer.owner.name, safe["stage"], safe["priority"],
+                   safe.get("estimated_amount"), safe.get("contract_amount"), safe.get("received_amount"),
+                   safe.get("signed_at"), safe["delivery_status"], "、".join(safe["high_priority_tags"]),
+                   safe.get("high_priority_note"), "是" if safe["need_support"] else "否", safe.get("support_detail"),
+                   safe["created_at"], safe["last_followup_at"], safe["next_followup_at"], safe["source_channel"], safe.get("remark")]
     return headers, rows()
 
 

@@ -17,7 +17,7 @@ from sqlalchemy.exc import OperationalError
 from backend.core.config import Settings
 from backend.core.database import create_db_engine, create_tables, make_session_factory
 from backend.models import Customer, FollowupLog, FollowupMethod, FollowupResult, Role, User
-from backend.models.enums import TERMINAL_STAGES
+from backend.models.enums import SIGNED_STAGES
 from backend.seed_data import seed_database
 from backend.mcp_server.runtime import ToolRuntime
 
@@ -59,19 +59,15 @@ def ai_database(tmp_path):
             ))
         session.add(User(
             user_id="disabled_demo", name="停用演示账号", job_title="业务员",
-            role=Role.SALESPERSON, department_id="sales", is_active=False,
+            role=Role.AI_EXPERT, department_id="sales", is_active=False,
         ))
         session.commit()
-        visible = {
-            customer.customer_id for customer in customers
-            if customer.owner_id == "sales_a"
-            or any(user.user_id == "sales_a" for user in customer.collaborators)
-        }
+        visible = {customer.customer_id for customer in customers}
         support = {
             customer.customer_id for customer in customers
-            if customer.need_support and customer.support_assignee_id == "presales" and customer.stage not in TERMINAL_STAGES
+            if customer.stage in SIGNED_STAGES or customer.stage == "搁置" and customer.signed_at is not None
         }
-        outsider = next(customer for customer in customers if customer.customer_id not in visible)
+        outsider = next(customer for customer in customers if customer.customer_id not in support)
         info = {
             "url": database_url, "factory": factory,
             "own_id": first.customer_id, "own_name": first.customer_name,
@@ -128,16 +124,6 @@ def assert_success(payload, user_id):
     return payload["data"]
 
 
-def assert_no_amount(value):
-    if isinstance(value, dict):
-        assert not any("amount" in key.lower() for key in value), value
-        for nested in value.values():
-            assert_no_amount(nested)
-    elif isinstance(value, list):
-        for nested in value:
-            assert_no_amount(nested)
-
-
 @pytest.mark.parametrize("tool", sorted(TOOL_NAMES))
 def test_cli_all_five_tools_return_structured_authorized_results(tool, ai_database, ai_env):
     arguments = [tool, "--user-id", "sales_a"]
@@ -174,14 +160,14 @@ def test_cli_all_five_tools_return_structured_authorized_results(tool, ai_databa
 
 
 def test_cli_environment_identity_and_direct_script_work_from_another_directory(ai_database, ai_env, tmp_path):
-    ai_env["CRM_DEMO_USER_ID"] = "presales"
+    ai_env["CRM_DEMO_USER_ID"] = "generalist"
     completed, payload = run_cli(
         ai_env, "search_customers", "--limit", "200", direct_script=True, cwd=tmp_path,
     )
     assert completed.returncode == 0, completed.stderr
-    data = assert_success(payload, "presales")
+    data = assert_success(payload, "generalist")
     assert {item["customer_id"] for item in data["items"]} == ai_database["support_ids"]
-    assert_no_amount(payload)
+    assert all("contract_amount" in row for row in data["items"])
 
 
 @pytest.mark.parametrize("user_id", ["does-not-exist", "disabled_demo"])
@@ -204,7 +190,7 @@ def test_cli_defaults_to_sales_a_without_configured_identity(ai_env):
 def test_cli_demo_switch_and_system_admin_are_enforced(ai_env):
     completed, payload = run_cli(ai_env, "search_customers", "--user-id", "sysadmin")
     assert completed.returncode != 0
-    assert payload["error"]["code"] == "FORBIDDEN"
+    assert payload["error"]["code"] == "AUTHENTICATION_REQUIRED"
     ai_env["DEMO_AUTH_ENABLED"] = "false"
     completed, payload = run_cli(ai_env, "search_customers", "--user-id", "ceo")
     assert completed.returncode != 0
@@ -213,7 +199,7 @@ def test_cli_demo_switch_and_system_admin_are_enforced(ai_env):
 
 def test_cli_out_of_scope_detail_is_not_found(ai_database, ai_env):
     completed, payload = run_cli(
-        ai_env, "get_customer_detail", "--user-id", "sales_a",
+        ai_env, "get_customer_detail", "--user-id", "generalist",
         "--customer-id", ai_database["outsider_id"],
     )
     assert completed.returncode != 0
@@ -223,14 +209,14 @@ def test_cli_out_of_scope_detail_is_not_found(ai_database, ai_env):
 def test_cli_owner_name_filter_only_narrows_current_user_scope(ai_database, ai_env):
     completed, payload = run_cli(
         ai_env, "search_customers", "--user-id", "sales_a",
-        "--owner-name", ai_database["owner_name"],
+        "--owner-name", ai_database["owner_name"], "--limit", "200",
     )
     assert completed.returncode == 0, completed.stderr
     data = assert_success(payload, "sales_a")
     expected = ai_database["visible_ids"] & ai_database["owner_b_ids"]
     assert {item["customer_id"] for item in data["items"]} == expected
     assert expected
-    assert_no_amount(data)
+    assert all("estimated_amount" not in row and "contact_info" not in row for row in data["items"])
 
 
 def test_cli_pipeline_date_range_filters_last_followup_inclusively(ai_database, ai_env):
@@ -324,11 +310,12 @@ async def test_mcp_stdio_discovers_and_calls_all_five_tools_with_rbac(ai_databas
                     "get_pipeline_summary": {"dimension": "stage"},
                 }
                 for tool_name, arguments in calls.items():
-                    result = await session.call_tool(tool_name, {**arguments, "user_id": "presales"})
+                    result = await session.call_tool(tool_name, {**arguments, "user_id": "generalist"})
                     assert result.isError is False, result
                     assert result.structuredContent is not None
-                    data = assert_success(result.structuredContent, "presales")
-                    assert_no_amount(result.structuredContent)
+                    data = assert_success(result.structuredContent, "generalist")
+                    if tool_name == "get_customer_detail":
+                        assert "contract_amount" in data
                     if tool_name == "get_customer_detail":
                         assert data["customer_id"] == ai_database["support_id"]
                     elif tool_name == "get_pipeline_summary":
@@ -337,7 +324,7 @@ async def test_mcp_stdio_discovers_and_calls_all_five_tools_with_rbac(ai_databas
                         assert {row["customer_id"] for row in data["items"]} <= ai_database["support_ids"]
 
                 denied = await session.call_tool("get_customer_detail", {
-                    "customer_id": ai_database["outsider_id"], "user_id": "sales_a",
+                    "customer_id": ai_database["outsider_id"], "user_id": "generalist",
                 })
                 assert denied.isError is True
                 assert denied.structuredContent["error"]["code"] == "NOT_FOUND"
@@ -346,7 +333,7 @@ async def test_mcp_stdio_discovers_and_calls_all_five_tools_with_rbac(ai_databas
                 assert_success(default_identity.structuredContent, "sales_a")
                 admin = await session.call_tool("get_pipeline_summary", {"user_id": "sysadmin"})
                 assert admin.isError is True
-                assert admin.structuredContent["error"]["code"] == "FORBIDDEN"
+                assert admin.structuredContent["error"]["code"] == "AUTHENTICATION_REQUIRED"
                 invalid = await session.call_tool("list_recent_customers", {"days": 0, "user_id": "sales_a"})
                 assert invalid.isError is True
                 misspelled = await session.call_tool("search_customers", {

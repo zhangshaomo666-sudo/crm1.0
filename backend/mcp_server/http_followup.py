@@ -9,6 +9,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from backend.core.clock import normalize_utc
+
 
 WRITE_UNCONFIRMED = "写入结果未确认，请先查询客户档案或跟进记录，避免重复提交"
 
@@ -104,7 +106,8 @@ class FollowupClient:
         if (not isinstance(response.get("log_id"), str) or not response["log_id"].strip()
                 or response.get("customer_id") != customer_id
                 or response.get("operator_id") != self.user_id
-                or any(response.get(key) != value for key, value in payload.items())):
+                or any(response.get(key) != value for key, value in payload.items() if key != "followup_at")
+                or ("followup_at" in payload and not self.same_time(response.get("followup_at"), payload["followup_at"]))):
             raise RemoteToolError("INVALID_RESPONSE", WRITE_UNCONFIRMED)
         return response
 
@@ -134,9 +137,18 @@ class FollowupClient:
                     response.get("created_by_id") != self.user_id
                     or response.get("owner_id") != (payload.get("owner_id") or self.user_id)
                     or response.get("customer_name") != payload["customer_name"]
+                    or (payload.get("last_followup_at") is not None
+                        and not self.same_time(response.get("last_followup_at"), payload["last_followup_at"]))
                 ))):
             raise RemoteToolError("INVALID_RESPONSE", WRITE_UNCONFIRMED)
         return response
+
+    @staticmethod
+    def same_time(actual, expected):
+        try:
+            return normalize_utc(datetime.fromisoformat(actual)) == normalize_utc(datetime.fromisoformat(expected))
+        except (ValueError, TypeError, OverflowError):
+            return False
 
     def customer_id(self, customer_id: str | None, customer_name: str | None) -> str:
         if customer_id is not None:

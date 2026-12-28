@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { STAGES, PRIORITIES, TYPES, CHANNELS, displayName } from '../lib/format.js'
+import { STAGES, PRIORITIES, TYPES, CHANNELS, DELIVERY_STATUSES, HIGH_PRIORITY_TAGS, formatAmount, formatDateTime, displayName, identityLabel } from '../lib/format.js'
 import Icon from './Icon.vue'
+import MultiSelect from './MultiSelect.vue'
 
 const props = defineProps({
   initial: { type: Object, default: null },
@@ -24,35 +25,42 @@ const pendingPayload = ref(null)
 let duplicateTimer, duplicateController, duplicateVersion = 0, mounted = true
 const prefix = computed(() => `customer-${props.mode}`)
 const isCreate = computed(() => props.mode === 'create')
-const allowAmount = computed(() => ['company_leader', 'department_manager', 'salesperson'].includes(props.actor?.role))
-const chooseOwner = computed(() => isCreate.value && ['company_leader', 'department_manager'].includes(props.actor?.role))
-const departmentIds = computed(() => {
-  const ids = new Set([props.actor?.department_id])
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const item of props.departments) if (ids.has(item.parent_id) && !ids.has(item.department_id)) { ids.add(item.department_id); changed = true }
-  }
-  return ids
-})
+const allowAmount = computed(() => ['company_leader', 'ai_expert'].includes(props.actor?.role))
+const chooseOwner = computed(() => isCreate.value && props.actor?.role === 'company_leader')
 const owners = computed(() => props.users.filter(user => user.is_active !== false
-  && (user.user_id === props.actor?.user_id || ['salesperson', 'department_manager'].includes(user.role))
-  && (props.actor?.role !== 'department_manager' || departmentIds.value.has(user.department_id))))
-const supportUsers = computed(() => props.users.filter(user => user.is_active !== false && user.role === 'presales_support'))
-const ownerName = computed(() => displayName(props.users.find(user => user.user_id === form.owner_id)?.name || props.actor?.name) || '--')
+  && ['company_leader', 'ai_expert'].includes(user.role)))
+const supportUsers = computed(() => props.users.filter(user => user.is_active !== false && user.role === 'ai_generalist'))
+const ownerName = computed(() => {
+  const user = props.users.find(user => user.user_id === form.owner_id) || props.actor
+  return user ? identityLabel(user) : '--'
+})
+const clearedPriority = ref(false)
+const hasContractStage = computed(() => ['签署协议', 'FDE交付'].includes(form.stage))
+const pendingAmount = computed(() => {
+  const contract = form.contract_amount === '' ? form.estimated_amount : form.contract_amount
+  const contractCents = Math.round(Number(contract) * 100)
+  const receivedCents = Math.round(Number(form.received_amount) * 100)
+  return Math.max(0, contractCents - receivedCents) / 100
+})
 
 function resetForm() {
   const record = props.initial || {}
   Object.assign(form, {
     customer_name: record.customer_name || '',
-    customer_type: record.customer_type || '项目',
+    customer_type: record.customer_type || 'B端',
     contact_name: record.contact_name || '',
     contact_info: record.contact_info || '',
     source_channel: record.source_channel || '推荐',
     stage: record.stage || '初次接触',
     priority: record.priority || '中',
     estimated_amount: record.estimated_amount ?? '',
+    contract_amount: record.contract_amount ?? '',
+    received_amount: record.received_amount ?? '0',
+    delivery_status: record.delivery_status || '',
+    high_priority_tags: [...(record.high_priority_tags || [])],
+    high_priority_note: record.high_priority_note || '',
     start_date: record.start_date || new Date().toISOString().slice(0, 10),
+    last_followup_at: '',
     owner_id: record.owner_id || props.actor?.user_id || '',
     next_followup_at: record.next_followup_at || '',
     need_support: Boolean(record.need_support),
@@ -61,10 +69,23 @@ function resetForm() {
     remark: record.remark || '',
   })
   validation.message = ''
+  clearedPriority.value = false
   duplicate.value = null; duplicateError.value = ''; pendingPayload.value = null
 }
 
 watch(() => [props.initial, props.mode, props.actor?.user_id], resetForm, { immediate: true })
+watch(() => form.priority, (value, previous) => {
+  if (value === '高') clearedPriority.value = false
+  else if (previous === '高' && (form.high_priority_tags.length || form.high_priority_note)) {
+    form.high_priority_tags = []; form.high_priority_note = ''; clearedPriority.value = true
+  }
+})
+watch(() => form.high_priority_tags.includes('自定义'), selected => {
+  if (!selected) form.high_priority_note = ''
+})
+watch(() => form.stage, stage => {
+  form.delivery_status = stage === 'FDE交付' ? form.delivery_status || DELIVERY_STATUSES[0] : ''
+})
 
 const duplicateFieldsChanged = computed(() => isCreate.value || form.customer_name?.trim() !== props.initial?.customer_name?.trim() || form.contact_info?.trim() !== props.initial?.contact_info?.trim())
 const hasDuplicate = computed(() => Boolean(duplicate.value?.items?.length || duplicate.value?.has_hidden_match))
@@ -125,6 +146,9 @@ async function submit() {
     source_channel: form.source_channel,
     stage: form.stage,
     priority: form.priority,
+    high_priority_tags: form.high_priority_tags,
+    high_priority_note: form.high_priority_tags.includes('自定义') ? form.high_priority_note.trim() || null : null,
+    delivery_status: form.stage === 'FDE交付' ? form.delivery_status : null,
     start_date: form.start_date,
     next_followup_at: form.next_followup_at || null,
     need_support: form.need_support,
@@ -133,12 +157,15 @@ async function submit() {
     remark: form.remark.trim() || null,
   }
   if (isCreate.value) payload.owner_id = form.owner_id || props.actor?.user_id
+  if (isCreate.value && form.last_followup_at) payload.last_followup_at = form.last_followup_at + '+08:00'
   if (allowAmount.value) {
     if (form.estimated_amount !== '' && (!Number.isFinite(Number(form.estimated_amount)) || Number(form.estimated_amount) <= 0)) {
       validation.message = '预计金额需大于 0，未确定时请留空。'
       return
     }
     payload.estimated_amount = form.estimated_amount === '' ? null : String(form.estimated_amount)
+    payload.contract_amount = form.contract_amount === '' ? null : String(form.contract_amount)
+    payload.received_amount = String(form.received_amount === '' ? 0 : form.received_amount)
   }
   validatingSubmit.value = true
   try {
@@ -186,14 +213,23 @@ function confirmDuplicate() {
         <div class="field">
           <label :for="`${prefix}-owner`">负责人</label>
           <select v-if="chooseOwner" :id="`${prefix}-owner`" v-model="form.owner_id" required>
-            <option v-for="user in owners" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }}</option>
+            <option v-for="user in owners" :key="user.user_id" :value="user.user_id">{{ identityLabel(user) }}</option>
           </select>
           <input v-else :id="`${prefix}-owner`" :value="ownerName" readonly aria-readonly="true" class="readonly-input" />
         </div>
         <div class="field">
-          <label :for="`${prefix}-start`">建档日期</label>
+          <label :for="`${prefix}-start`">业务开始日期</label>
           <input :id="`${prefix}-start`" v-model="form.start_date" type="date" required />
         </div>
+        <div v-if="isCreate" class="field">
+          <label :for="`${prefix}-last-followup`">最近跟进时间（北京时间）</label>
+          <input :id="`${prefix}-last-followup`" v-model="form.last_followup_at" type="datetime-local"/>
+          <small class="unit">留空时使用建档时间</small>
+        </div>
+        <template v-else>
+          <div class="field"><label :for="`${prefix}-created`">建档时间</label><input :id="`${prefix}-created`" :value="formatDateTime(initial?.created_at)" readonly/></div>
+          <div class="field"><label :for="`${prefix}-last-followup`">最近跟进时间</label><input :id="`${prefix}-last-followup`" :value="formatDateTime(initial?.last_followup_at)" readonly/></div>
+        </template>
       </div>
 
       <div class="form-section-label second-section"><span></span>商机进展</div>
@@ -206,10 +242,32 @@ function confirmDuplicate() {
           <label :for="`${prefix}-priority`">优先级</label>
           <select :id="`${prefix}-priority`" v-model="form.priority"><option v-for="priority in PRIORITIES" :key="priority" :value="priority">{{ priority }}优先级</option></select>
         </div>
+        <div v-if="form.stage === 'FDE交付'" class="field">
+          <label :for="`${prefix}-delivery`">交付状态</label>
+          <select :id="`${prefix}-delivery`" v-model="form.delivery_status"><option v-for="status in DELIVERY_STATUSES" :key="status">{{ status }}</option></select>
+        </div>
+        <div v-if="form.priority === '高'" class="field span-2">
+          <label>高优标签</label>
+          <MultiSelect v-model="form.high_priority_tags" placeholder="高优标签" :options="HIGH_PRIORITY_TAGS" close-on-option="自定义"/>
+          <div v-if="form.high_priority_tags.includes('自定义')" class="field custom-priority">
+            <label :for="`${prefix}-priority-note`">自定义标签内容</label>
+            <input :id="`${prefix}-priority-note`" v-model="form.high_priority_note" type="text" maxlength="2000"/>
+          </div>
+        </div>
+        <p v-if="clearedPriority" class="span-2" role="status">已清空高优标签和备注</p>
         <div v-if="allowAmount" class="field">
-          <label :for="`${prefix}-amount`">预计金额 <span class="unit">万元</span></label>
+          <label :for="`${prefix}-amount`">预计金额（万元）</label>
           <input :id="`${prefix}-amount`" v-model="form.estimated_amount" type="number" min="0.01" step="0.01" max="999999999999.99" placeholder="未确定可留空" />
         </div>
+        <template v-if="allowAmount">
+          <div class="field"><label :for="`${prefix}-contract`">签约金额（万元）</label><input :id="`${prefix}-contract`" v-model="form.contract_amount" type="number" min="0.01" step="0.01" max="999999999999.99"/></div>
+          <div class="field"><label :for="`${prefix}-received`">已回款金额（万元）</label><input :id="`${prefix}-received`" v-model="form.received_amount" type="number" min="0" step="0.01" max="999999999999.99"/></div>
+          <div v-if="hasContractStage" class="field">
+            <label :for="`${prefix}-pending`">待回款金额（万元）</label>
+            <input :id="`${prefix}-pending`" class="readonly-input" :value="formatAmount(pendingAmount)" readonly/>
+          </div>
+          <div v-if="initial?.signed_at" class="field"><label :for="`${prefix}-signed`">签约时间</label><input :id="`${prefix}-signed`" :value="formatDateTime(initial.signed_at)" readonly/></div>
+        </template>
         <div class="field" :class="{ 'span-2': !allowAmount }">
           <label :for="`${prefix}-next`">下次跟进</label>
           <input :id="`${prefix}-next`" v-model="form.next_followup_at" type="date" />
@@ -231,7 +289,7 @@ function confirmDuplicate() {
             <label :for="`${prefix}-assignee`">支持人员 <span class="required">*</span></label>
             <select :id="`${prefix}-assignee`" v-model="form.support_assignee_id" required>
               <option value="" disabled>选择支持人员</option>
-              <option v-for="user in supportUsers" :key="user.user_id" :value="user.user_id">{{ displayName(user.name) }}</option>
+              <option v-for="user in supportUsers" :key="user.user_id" :value="user.user_id">{{ identityLabel(user) }}</option>
             </select>
           </div>
           <div class="field span-2">
@@ -264,14 +322,15 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .second-section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
 .span-2 { grid-column: 1 / -1; }
+.custom-priority { margin-top: 4px; }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.field label { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--text-body); }
+.field > label { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--text-body); }
 .required { color: var(--danger); margin-left: 2px; }
 .unit { color: var(--text-muted); font-size: 12px; font-weight: 400; margin-left: 4px; }
-.field input, .field select, .field textarea { box-sizing: border-box; width: 100%; min-height: 34px; font: inherit; font-size: 14px; line-height: 22px; border: 1px solid var(--border-strong); background: var(--surface); border-radius: var(--control-radius); padding: 5px 9px; color: var(--text-body); outline: none; transition: border-color .15s; font-variant-numeric: tabular-nums; }
-.field input::placeholder, .field textarea::placeholder { color: var(--text-faint); }
+.field :is(input:not([type="checkbox"]), select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 34px; font: inherit; font-size: 14px; line-height: 22px; border: 1px solid var(--border-strong); background: var(--surface); border-radius: var(--control-radius); padding: 5px 9px; color: var(--text-body); outline: none; transition: border-color .15s; font-variant-numeric: tabular-nums; }
+.field :is(input:not([type="checkbox"]), textarea)::placeholder { color: var(--text-faint); }
 .field textarea { resize: vertical; min-height: 66px; }
-.field input:focus, .field select:focus, .field textarea:focus { border-color: var(--brand); outline: 2px solid var(--brand-subtle); outline-offset: 0; }
+.field :is(input:not([type="checkbox"]), select, textarea):focus { border-color: var(--brand); outline: 2px solid var(--brand-subtle); outline-offset: 0; }
 .field .readonly-input { background: var(--surface-subtle); color: var(--text-muted); }
 .support-fields { margin-top: 16px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-subtle); }
 .support-fields.active { background: var(--surface-subtle); border-color: var(--border-strong); }

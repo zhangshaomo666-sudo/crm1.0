@@ -1,26 +1,16 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import Icon from './Icon.vue'
-import { userName } from '../lib/format'
+import { identityLabel, userName } from '../lib/format'
 
 const props = defineProps({ customer: Object, actor: Object, users: Array, departments: Array, saving: Boolean })
 const emit = defineEmits(['submit'])
 const editing = ref(false)
 const owner = ref('')
 const collaborators = ref([])
-const allowed = computed(() => Boolean(props.customer?.permissions?.can_assign ?? ['decision_maker', 'company_leader', 'department_manager', 'system_admin'].includes(props.actor?.role)))
-const scope = computed(() => {
-  const ids = new Set([props.actor?.department_id])
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const item of props.departments || []) if (ids.has(item.parent_id) && !ids.has(item.department_id)) { ids.add(item.department_id); changed = true }
-  }
-  return ids
-})
-const candidates = computed(() => (props.users || []).filter(user => ['salesperson', 'department_manager', 'company_leader'].includes(user.role)
-  && (props.actor?.role !== 'department_manager' || scope.value.has(user.department_id))))
-const collaboratorOptions = computed(() => candidates.value.filter(user => user.user_id !== owner.value))
+const allowed = computed(() => Boolean(props.customer?.permissions?.can_assign))
+const candidates = computed(() => (props.users || []).filter(user => ['ai_expert', 'company_leader'].includes(user.role)))
+const collaboratorOptions = computed(() => (props.users || []).filter(user => user.user_id !== owner.value))
 const name = id => userName(props.users, id)
 const dirty = computed(() => owner.value !== props.customer?.owner_id || [...collaborators.value].sort().join(',') !== [...(props.customer?.collaborator_ids || [])].sort().join(','))
 watch(() => props.customer, customer => {
@@ -39,8 +29,8 @@ function submit() {
   <section class="assignment-section">
     <div class="assignment-heading"><h3>负责人 / 协作人</h3><button class="btn assignment-toggle" :disabled="!allowed || saving" :title="allowed ? '配置负责人及协作人' : '只读'" @click="editing = !editing"><Icon :name="allowed ? 'users' : 'lock'" :size="15"/>{{ editing ? '收起配置' : allowed ? '配置人员' : '只读' }}</button></div>
     <form v-if="editing && allowed" class="assignment-form" @submit.prevent="submit">
-      <fieldset :disabled="saving"><div class="field"><label for="assignment-owner">客户负责人</label><select id="assignment-owner" v-model="owner" required><option v-if="owner && !candidates.some(user => user.user_id === owner)" :value="owner" disabled>{{ name(owner) }}（请选择业务负责人）</option><option v-for="user in candidates" :key="user.user_id" :value="user.user_id">{{ name(user.user_id) }}</option></select></div>
-      <div class="field"><span class="assignment-label">协作人</span><div class="collaborator-options"><label v-for="user in collaboratorOptions" :key="user.user_id"><input v-model="collaborators" type="checkbox" :value="user.user_id"/>{{ name(user.user_id) }}</label><span v-if="!collaboratorOptions.length" class="muted">暂无可选协作人</span></div></div></fieldset>
+      <fieldset :disabled="saving"><div class="field"><label for="assignment-owner">客户负责人</label><select id="assignment-owner" v-model="owner" required><option v-if="owner && !candidates.some(user => user.user_id === owner)" :value="owner" disabled>{{ name(owner) }}（请选择业务负责人）</option><option v-for="user in candidates" :key="user.user_id" :value="user.user_id">{{ identityLabel(user) }}</option></select></div>
+      <div class="field"><span class="assignment-label">协作人</span><div class="collaborator-options"><label v-for="user in collaboratorOptions" :key="user.user_id"><input v-model="collaborators" type="checkbox" :value="user.user_id"/>{{ identityLabel(user) }}</label><span v-if="!collaboratorOptions.length" class="muted">暂无可选协作人</span></div></div></fieldset>
       <div class="assignment-actions"><button class="btn btn-secondary" type="button" :disabled="saving" @click="editing = false">取消</button><button class="btn btn-primary" :disabled="saving || !dirty">{{ saving ? '保存中…' : '保存分配' }}</button></div>
     </form>
     <dl v-else class="assignment-read"><div><dt>负责人</dt><dd>{{ name(customer?.owner_id) }}</dd></div><div><dt>协作人</dt><dd>{{ customer?.collaborator_ids?.map(name).join('、') || '未配置' }}</dd></div></dl>

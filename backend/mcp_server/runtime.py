@@ -39,13 +39,9 @@ TOOL_INPUTS: dict[str, type[BaseModel]] = {
     "update-customer": UpdateCustomerInput,
 }
 SCOPES = {
-    Role.DECISION_MAKER: "全公司客户",
     Role.COMPANY_LEADER: "全公司客户",
-    Role.DEPARTMENT_MANAGER: "本部门及下属子部门客户",
-    Role.SALESPERSON: "本人负责及显式协作客户；协作客户只读且隐藏金额",
-    Role.PRESALES_SUPPORT: "需要支持且指派给本人的客户；隐藏金额",
-    Role.MARKETING: "本人录入的线索；隐藏金额",
-    Role.SYSTEM_ADMIN: "仅系统配置，无业务数据权限",
+    Role.AI_EXPERT: "全公司共享名录；仅本人负责客户显示敏感字段",
+    Role.AI_GENERALIST: "已签约、FDE交付和签约后搁置客户",
 }
 
 
@@ -122,7 +118,7 @@ class ToolRuntime:
                 if remote.switch_token_id:
                     context["authentication"] = {"method": "switch_token", "token_id": remote.switch_token_id}
                 if isinstance(payload, CreateCustomerInput):
-                    if actor["role"] not in {Role.COMPANY_LEADER, Role.DEPARTMENT_MANAGER, Role.SALESPERSON}:
+                    if actor["role"] not in {Role.COMPANY_LEADER, Role.AI_EXPERT}:
                         raise ForbiddenError("当前角色不能通过 AI 新建客户")
                     data = remote.create_customer(payload.customer.model_dump(mode="json", exclude_unset=True))
                 elif isinstance(payload, UpdateCustomerInput):

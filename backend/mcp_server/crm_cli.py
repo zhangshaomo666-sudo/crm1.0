@@ -46,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     recent = command("list_recent_customers", "最近 N 天跟进的客户", True)
     recent.add_argument("--days", type=int, default=7)
-    recent.add_argument("--customer-type", choices=["代理", "项目", "C端"])
+    recent.add_argument("--customer-type", choices=["代理商", "B端", "G端", "渠道", "C端"])
     recent.add_argument("--priority", choices=["高", "中", "低"])
 
     search = command("search_customers", "权限内客户检索", True)
@@ -75,6 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
     followup.add_argument("--result", required=True)
     followup.add_argument("--stage", dest="stage_after")
     followup.add_argument("--next-date", dest="next_followup_at")
+    followup.add_argument("--followup-at", help="本次跟进时间（ISO 8601）")
     create = command("create-customer", "查重后新建客户档案")
     create.add_argument("--data", required=True, dest="customer", type=json.loads)
     create.add_argument("--confirm", action="store_true", required=True)

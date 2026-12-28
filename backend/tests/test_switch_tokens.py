@@ -54,7 +54,7 @@ def issue(client, target, **kwargs):
     return response.json()
 
 
-@pytest.mark.parametrize("user", ["ceo", "sysadmin"])
+@pytest.mark.parametrize("user", ["ceo", "guo"])
 def test_strict_ai_rejects_privileged_id_without_token_but_preserves_web(strict_client, user):
     for path in ("/api/me", "/api/users", "/api/customers", "/api/audit-logs", "/api/audit-logs/export"):
         assert strict_client.get(path, headers=ai(user)).status_code == 403
@@ -76,6 +76,9 @@ def test_effective_token_is_hashed_and_attached_to_atomic_write_audit(strict_cli
     assert identity.headers["X-CRM-AI-Auth"] == "switch_token"
     assert identity.headers["X-Demo-Switch-Token-Id"] == token_id
     assert strict_client.get("/api/customers?limit=1", headers=headers).json()["total"] == 150
+    assert strict_client.patch("/api/customers/cust-002/assignment", headers=headers,
+                               json={"owner_id": "sales_a"}).status_code == 403
+    assert strict_client.delete("/api/customers/cust-002", headers=headers).status_code == 405
     path = "/api/customers/cust-002"
     updated = strict_client.patch(path, headers=headers, json={"remark": "令牌授权修改"})
     assert updated.status_code == 200
@@ -99,18 +102,18 @@ def test_invalid_expired_wrong_target_and_revoked_tokens_never_grant_access(stri
     credential = issue(strict_client, "ceo", ttl_minutes=1)
     token, token_id = credential["token"], credential["token_id"]
     assert strict_client.get("/api/me", headers=ai("ceo", "tok_" + "X" * 43)).status_code == 403
-    assert strict_client.get("/api/me", headers=ai("sysadmin", token)).status_code == 403
+    assert strict_client.get("/api/me", headers=ai("guo", token)).status_code == 403
     with strict_client.app.state.session_factory() as db:
         db.get(DemoSwitchToken, token_id).expires_at = utc_now() - timedelta(seconds=1)
         db.commit()
     assert strict_client.get("/api/me", headers=ai("ceo", token)).status_code == 403
-    active = issue(strict_client, "sysadmin", ttl_minutes=60)
-    assert strict_client.get("/api/audit-logs", headers=ai("sysadmin", active["token"])).status_code == 200
+    active = issue(strict_client, "guo", ttl_minutes=60)
+    assert strict_client.get("/api/audit-logs", headers=ai("guo", active["token"])).status_code == 200
     for selector in ({"token": active["token"]}, {"token_id": active["token_id"]}):
         revoked = strict_client.post(TOKEN_PATH + "/revoke", headers=PIN_HEADERS, json=selector)
         assert revoked.status_code == 200 and active["token"] not in revoked.text
         assert revoked.json()["token_id"] == active["token_id"]
-    assert strict_client.get("/api/audit-logs", headers=ai("sysadmin", active["token"])).status_code == 403
+    assert strict_client.get("/api/audit-logs", headers=ai("guo", active["token"])).status_code == 403
     history = strict_client.get("/api/audit-logs?action=revoke_switch_token", headers={"X-User-Id": "ceo"}).json()
     assert history["total"] == 1 and history["items"][0]["switch_token_id"] == active["token_id"]
 
@@ -184,6 +187,6 @@ def test_mcp_service_queries_cannot_bypass_strict_switch(strict_client, monkeypa
         assert runtime.execute("search_customers", arguments)["error"]["code"] == "FORBIDDEN"
         monkeypatch.setenv("CRM_SWITCH_TOKEN", issue(strict_client, "ceo")["token"])
         assert runtime.execute("search_customers", arguments)["data"]["total"] == 150
-        assert runtime.execute("search_customers", {**arguments, "user_id": "sysadmin"})["error"]["code"] == "FORBIDDEN"
+        assert runtime.execute("search_customers", {**arguments, "user_id": "guo"})["error"]["code"] == "FORBIDDEN"
     finally:
         runtime.close()

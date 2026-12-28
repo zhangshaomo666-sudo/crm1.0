@@ -1,6 +1,6 @@
 """Validated CRM tool inputs shared by CLI and MCP."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -74,6 +74,7 @@ class AddFollowupInput(DetailInput):
     result: FollowupResult
     stage_after: CustomerStage | None = None
     next_followup_at: date | None = None
+    followup_at: datetime | None = None
 
 
 class CreateCustomerInput(ToolInput):

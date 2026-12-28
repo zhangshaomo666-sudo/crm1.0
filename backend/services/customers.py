@@ -1,19 +1,22 @@
 """Customer queries always start with the common RBAC scope."""
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from backend.core.clock import normalize_utc, utc_today
 from backend.core.errors import NotFoundError, ValidationError
 from backend.core.rbac import (
     require_customer,
-    serialize_customer,
-    serialize_followup,
+    can_view_amount,
     visible_customers_statement,
 )
-from backend.models import Customer, FollowupLog, User
-from backend.models.enums import TERMINAL_STAGES
+from backend.models import Customer, FollowupLog, Role, User
+from backend.models.enums import BOARD_STAGES, TERMINAL_STAGES
 from backend.schemas import CustomerFilters
+from backend.services.serialization import serialize_customer, serialize_followup
+
+
+CUSTOMER_ORDER = (Customer.last_followup_at.desc(), Customer.customer_id.desc())
 
 
 def overdue_condition():
@@ -36,20 +39,26 @@ def filtered_customers_statement(
     """Apply every supplied criterion inside the common authorized scope."""
     filters = filters or CustomerFilters()
     statement = visible_customers_statement(session, actor)
-    for field in (
-        "customer_type", "stage", "priority", "owner_id", "department_id",
-        "source_channel", "need_support",
-    ):
+    for field in ("customer_type", "stage", "priority", "owner_id"):
+        value = getattr(filters, field)
+        if value:
+            statement = statement.where(getattr(Customer, field).in_(value))
+    for field in ("department_id", "source_channel", "need_support", "delivery_status"):
         value = getattr(filters, field)
         if value is not None:
             statement = statement.where(getattr(Customer, field) == value)
+    if filters.board is not None:
+        statement = statement.where(Customer.stage.in_(BOARD_STAGES[filters.board]))
+    if filters.high_priority_tags:
+        tags = func.json_each(Customer.high_priority_tags).table_valued("value")
+        statement = statement.where(exists(select(1).select_from(tags).where(tags.c.value.in_(filters.high_priority_tags))))
     if filters.owner_name is not None:
         statement = statement.where(Customer.owner.has(User.name == filters.owner_name))
     if filters.keyword:
-        statement = statement.where(or_(
-            Customer.customer_name.contains(filters.keyword, autoescape=True),
-            Customer.contact_name.contains(filters.keyword, autoescape=True),
-        ))
+        contact_match = Customer.contact_name.contains(filters.keyword, autoescape=True)
+        if actor.role == Role.AI_EXPERT:
+            contact_match = (Customer.owner_id == actor.user_id) & contact_match
+        statement = statement.where(or_(Customer.customer_name.contains(filters.keyword, autoescape=True), contact_match))
     if filters.last_followup_from is not None:
         statement = statement.where(
             Customer.last_followup_at >= normalize_utc(filters.last_followup_from)
@@ -100,25 +109,26 @@ def list_customers(
     )).one()
     rows = session.scalars(
         statement.options(selectinload(Customer.collaborators))
-        .order_by(Customer.last_followup_at.desc().nulls_last(), Customer.customer_id)
+        .order_by(*CUSTOMER_ORDER)
         .offset(offset).limit(limit)
     ).all()
     # Fetch one latest log per page customer in a single query. Limiting in SQL
     # avoids loading entire histories or running one query for every list row.
+    history_ids = [row.customer_id for row in rows if can_view_amount(actor, row)]
     ranked_logs = select(
         FollowupLog.log_id,
         func.row_number().over(
             partition_by=FollowupLog.customer_id,
             order_by=(FollowupLog.followup_date.desc(), FollowupLog.log_id.desc()),
         ).label("position"),
-    ).where(FollowupLog.customer_id.in_([row.customer_id for row in rows])).subquery()
+    ).where(FollowupLog.customer_id.in_(history_ids)).subquery()
     latest = {
         log.customer_id: serialize_followup(log)
         for log in session.scalars(
             select(FollowupLog).join(ranked_logs, ranked_logs.c.log_id == FollowupLog.log_id)
             .where(ranked_logs.c.position == 1)
         ).all()
-    } if rows else {}
+    } if history_ids else {}
     items = []
     for customer in rows:
         item = serialize_customer(actor, customer)
@@ -159,6 +169,10 @@ def get_customer_detail(
             raise ValidationError("存在多个同名可见客户，请使用 customer_id 查询")
         customer = matches[0]
     result = serialize_customer(actor, customer)
+    result["overdue_days"] = customer_overdue_days(customer)
+    if not can_view_amount(actor, customer):
+        result["followup_logs"] = []
+        return result
     statement = (
         select(FollowupLog)
         .where(FollowupLog.customer_id == customer.customer_id)
@@ -168,5 +182,4 @@ def get_customer_detail(
         statement = statement.limit(history_limit)
     logs = session.scalars(statement).all()
     result["followup_logs"] = [serialize_followup(log) for log in logs]
-    result["overdue_days"] = customer_overdue_days(customer)
     return result

@@ -19,22 +19,22 @@ from uuid import UUID
 
 
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+STAGES = ("初次接触", "需求沟通", "解决方案", "谈判跟进", "签署协议", "FDE交付", "搁置")
 CUSTOMER_FIELDS = {
     "customer_name", "customer_type", "contact_name", "contact_info", "source_channel",
     "stage", "priority", "start_date", "estimated_amount", "need_support",
     "support_detail", "support_assignee_id", "next_followup_at", "remark",
+    "delivery_status", "high_priority_tags", "high_priority_note", "contract_amount", "received_amount",
 }
 CREATE_REQUIRED = {"customer_name", "customer_type", "contact_name", "contact_info", "source_channel"}
 WRITE_UNCONFIRMED = "写入结果未确认，请先查询客户档案或跟进记录，避免重复提交"
 SCOPES = {
-    "decision_maker": "全公司客户",
     "company_leader": "全公司客户",
-    "department_manager": "本部门及下属子部门客户",
-    "salesperson": "本人负责及显式协作客户；协作客户只读且隐藏金额",
-    "presales_support": "需要支持且指派给本人的客户；隐藏金额",
-    "marketing": "本人录入的线索；隐藏金额",
-    "system_admin": "仅系统配置，无业务数据权限",
+    "ai_expert": "全公司共享名录；仅本人负责客户显示敏感字段",
+    "ai_generalist": "已签约、FDE交付及签约后搁置客户",
 }
+MULTI_FILTERS = ("customer_type", "stage", "priority", "high_priority_tags", "owner_id")
+BOARD_FILTERS = ("board", "delivery_status")
 
 
 class QueryError(Exception):
@@ -90,14 +90,19 @@ def make_parser():
             item.add_argument("--offset", type=integer_between(0, 2**31 - 1), default=0)
         return item
 
+    def customer_filters(item):
+        for field in MULTI_FILTERS:
+            item.add_argument("--" + field.replace("_", "-"), action="append", help="可重复传参或以逗号分隔")
+        item.add_argument("--board", choices=["opportunity", "delivery", "on_hold"])
+        item.add_argument("--delivery-status", choices=["正在交付", "交付完成"])
+
     recent = command("list_recent_customers", "最近 N 天跟进客户", True)
     recent.add_argument("--days", type=integer_between(1, 3650), default=7)
-    recent.add_argument("--customer-type", choices=["代理", "项目", "C端"])
-    recent.add_argument("--priority", choices=["高", "中", "低"])
+    customer_filters(recent)
 
     search = command("search_customers", "权限内筛选客户", True)
     search.add_argument("--keyword")
-    search.add_argument("--stage", choices=["初次接触", "需求沟通", "方案报价", "谈判跟进", "合作细节", "成交", "搁置", "流失"])
+    customer_filters(search)
     search.add_argument("--owner-name", help="负责人完整姓名，精确匹配")
     search.add_argument("--need-support", type=boolean)
 
@@ -108,11 +113,17 @@ def make_parser():
 
     overdue = command("get_overdue_followups", "至少逾期 N 天的未终态客户", True)
     overdue.add_argument("--days-overdue", type=integer_between(1, 3650), default=1)
+    customer_filters(overdue)
 
     pipeline = command("get_pipeline_summary", "权限内的客户分组汇总")
     pipeline.add_argument("--dimension", choices=["owner", "stage", "type"], default="stage")
     pipeline.add_argument("--start-date", help="UTC 日期 YYYY-MM-DD，包含当日")
     pipeline.add_argument("--end-date", help="UTC 日期 YYYY-MM-DD，包含当日")
+    customer_filters(pipeline)
+    growth = command("growth-trends", "按周、月、年查询签约及回款趋势")
+    growth.add_argument("--granularity", choices=["week", "month", "year"], default="month")
+    growth.add_argument("--period", help="ISO 周 YYYY-Www、月 YYYY-MM、年 YYYY；留空查当前周期")
+    customer_filters(growth)
     audit = command("audit-logs", "只读查询授权范围内的客户审计日志", True)
     audit.add_argument("--days", type=integer_between(1, 3650), help="最近 N 个 UTC 自然日，含当天")
     audit.add_argument("--start-date", help="UTC 开始日期 YYYY-MM-DD，与 --end-date 同用")
@@ -129,8 +140,9 @@ def make_parser():
                           choices=["线上会议", "拜访", "来访", "微信", "电话", "邮件"])
     followup.add_argument("--result", required=True,
                           choices=["有意向", "实质性洽谈", "需再跟进", "暂无意向", "成交", "搁置", "流失"])
-    followup.add_argument("--stage", dest="stage_after", choices=["初次接触", "需求沟通", "方案报价", "谈判跟进", "合作细节", "成交", "搁置", "流失"])
+    followup.add_argument("--stage", dest="stage_after", choices=STAGES)
     followup.add_argument("--next-date", dest="next_followup_at", help="下次跟进日期 YYYY-MM-DD")
+    followup.add_argument("--followup-at", help="本次跟进时间（ISO 8601，未带时区按 UTC）")
     create = command("create-customer", "查重后新建客户档案")
     create.add_argument("--data", required=True, help="使用 API 字段名的 JSON 对象")
     create.add_argument("--confirm", action="store_true", required=True, help="显式确认创建")
@@ -193,7 +205,8 @@ class Client:
         if (not isinstance(response.get("log_id"), str) or not response["log_id"].strip()
                 or response.get("customer_id") != customer_id
                 or response.get("operator_id") != self.user_id
-                or any(response.get(key) != value for key, value in payload.items())):
+                or any(response.get(key) != value for key, value in payload.items() if key != "followup_at")
+                or ("followup_at" in payload and not same_time(response.get("followup_at"), payload["followup_at"]))):
             raise QueryError("INVALID_RESPONSE", WRITE_UNCONFIRMED)
         return response
 
@@ -225,12 +238,14 @@ class Client:
                     response.get("created_by_id") != self.user_id
                     or response.get("owner_id") != (payload.get("owner_id") or self.user_id)
                     or response.get("customer_name") != payload["customer_name"]
+                    or (payload.get("last_followup_at") is not None
+                        and not same_time(response.get("last_followup_at"), payload["last_followup_at"]))
                 ))):
             raise QueryError("INVALID_RESPONSE", WRITE_UNCONFIRMED)
         return response
 
     def request(self, path, parameters=None, body=None, *, method=None, expected_status=201, confirmed=False):
-        query = urlencode({key: value for key, value in (parameters or {}).items() if value is not None})
+        query = urlencode({key: value for key, value in (parameters or {}).items() if value is not None}, doseq=True)
         url = self.base_url + path + (("?" + query) if query else "")
         headers = {"Accept": "application/json", "X-User-Id": self.user_id, "X-Client-Source": "ai_skill"}
         if self.switch_token is not None:
@@ -296,6 +311,27 @@ def iso_time(value):
     return value.isoformat().replace("+00:00", "Z")
 
 
+def utc_timestamp(value):
+    if not isinstance(value, str) or not re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}", value):
+        raise ValueError("timestamp")
+    parsed = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def same_time(actual, expected):
+    try:
+        return utc_timestamp(actual) == utc_timestamp(expected)
+    except (ValueError, OverflowError):
+        return False
+
+
+def parse_timestamp(value):
+    try:
+        return iso_time(utc_timestamp(value))
+    except (ValueError, OverflowError) as exc:
+        raise QueryError("INVALID_ARGUMENT", "跟进时间必须是有效 ISO 8601 日期时间") from exc
+
+
 def date_range(args):
     if (args.start_date is None) != (args.end_date is None):
         raise QueryError("INVALID_ARGUMENT", "start-date 与 end-date 必须同时提供")
@@ -336,12 +372,15 @@ def customer_payload(raw, *, create):
         raise QueryError("INVALID_ARGUMENT", "--data 必须是 JSON 对象") from exc
     if not isinstance(data, dict) or not data:
         raise QueryError("INVALID_ARGUMENT", "--data 必须是非空 JSON 对象")
-    allowed = CUSTOMER_FIELDS | ({"owner_id"} if create else set())
+    allowed = CUSTOMER_FIELDS | ({"last_followup_at"} if create else set())
     if data.keys() - allowed:
         raise QueryError("INVALID_ARGUMENT", "--data 包含白名单以外的字段")
     if create and any(not isinstance(data.get(key), str) or not data[key].strip() for key in CREATE_REQUIRED):
         raise QueryError("INVALID_ARGUMENT", "新建客户须提供名称、类型、联系人、联系方式及来源")
-    return {key: value.strip() if isinstance(value, str) else value for key, value in data.items()}
+    payload = {key: value.strip() if isinstance(value, str) else value for key, value in data.items()}
+    if payload.get("last_followup_at") is not None:
+        payload["last_followup_at"] = parse_timestamp(payload["last_followup_at"])
+    return payload
 
 
 def execute(client, args):
@@ -371,6 +410,8 @@ def execute(client, args):
             payload["stage_after"] = args.stage_after
         if args.next_followup_at is not None:
             payload["next_followup_at"] = args.next_followup_at
+        if args.followup_at is not None:
+            payload["followup_at"] = args.followup_at
         return client.add_followup(customer_id, payload)
     if args.command == "get_customer_detail":
         value = args.customer_id if args.customer_id is not None else args.customer_name
@@ -383,29 +424,33 @@ def execute(client, args):
         data["followup_logs"] = data["followup_logs"][:5]
         return data
     if args.command == "get_pipeline_summary":
-        filters, period = {}, None
+        filters = {key: getattr(args, key) for key in MULTI_FILTERS + BOARD_FILTERS}
+        period = None
         parsed_period = date_range(args)
         if parsed_period is not None:
             start, end = parsed_period
             period = {"start": start.isoformat(), "end": end.isoformat()}
-            filters = {
+            filters.update({
                 "last_followup_from": iso_time(datetime.combine(start, time.min, timezone.utc)),
                 "last_followup_to": iso_time(datetime.combine(end, time.max, timezone.utc)),
-            }
+            })
         summary = client.get("/api/dashboard/summary", filters)
         data = {"dimension": args.dimension, "items": summary["by_" + args.dimension],
                 "total_customers": summary["total_customers"], "date_range": period,
                 "date_basis": "last_followup_at"}
-        if "estimated_amount_total" in summary:
-            data["estimated_amount_total"] = summary["estimated_amount_total"]
+        for field in ("estimated_amount_total", "closed_amount_total"):
+            if field in summary:
+                data[field] = summary[field]
         return data
-    filters = {"limit": args.limit, "offset": args.offset}
+    filters = {key: getattr(args, key) for key in MULTI_FILTERS + BOARD_FILTERS}
+    if args.command == "growth-trends":
+        return client.get("/api/dashboard/growth-trends", {**filters, "granularity": args.granularity, "period": args.period})
+    filters.update(limit=args.limit, offset=args.offset)
     if args.command == "list_recent_customers":
-        filters.update({"customer_type": args.customer_type, "priority": args.priority,
-                        "last_followup_from": iso_time(now - timedelta(days=args.days)),
+        filters.update({"last_followup_from": iso_time(now - timedelta(days=args.days)),
                         "last_followup_to": iso_time(now)})
     elif args.command == "search_customers":
-        filters.update({"keyword": args.keyword, "stage": args.stage,
+        filters.update({"keyword": args.keyword,
                         "owner_name": args.owner_name, "need_support": args.need_support})
     else:
         filters.update({"overdue": "true", "next_followup_on_or_before":
@@ -440,6 +485,8 @@ def main(argv=None):
         if args.command == "add-followup":
             if not args.content.strip() or len(args.content.strip()) > 10000:
                 raise QueryError("INVALID_ARGUMENT", "跟进内容不能为空且不能超过 10000 字")
+            if args.followup_at is not None:
+                args.followup_at = parse_timestamp(args.followup_at)
             if args.next_followup_at is not None:
                 try:
                     args.next_followup_at = date.fromisoformat(args.next_followup_at).isoformat()
@@ -474,7 +521,7 @@ def main(argv=None):
         context = {"user_id": user_id, "name": actor.get("name"), "role": actor["role"],
                    "scope": SCOPES[actor["role"]], "as_of_date": client.now.date().isoformat(),
                    "timezone": "UTC", "time_source": client.time_source, "authentication": authentication}
-        if args.command == "create-customer" and actor["role"] not in {"company_leader", "department_manager", "salesperson"}:
+        if args.command == "create-customer" and actor["role"] not in {"company_leader", "ai_expert"}:
             raise QueryError("FORBIDDEN", "当前角色不能通过 AI 新建客户")
         data = execute(client, args)
         if args.command == "audit-logs":

@@ -103,18 +103,11 @@ python scripts/package_crm_skill.py --check
 
 | X-User-Id | 角色 | 客户范围 |
 | --- | --- | --- |
-| `chairman` | 董事长 / 决策层 | 全公司；只追加批示，不改阶段或主档跟进计划 |
-| `ceo` | 公司负责人 | 全公司 |
-| `sales_director` | 销售总监 / 部门负责人 | 销售部及华东销售子部门 |
-| `sales_a` | 一线业务员 A | 本人负责及显式协作客户；协作只读、不展示金额 |
-| `sales_b` | 一线业务员 B | 本人负责及显式协作客户 |
-| `sales_c` | 跨部门业务员 | 渠道运营部本人客户 |
-| `presales` / `presales_b` | 售前支持 | 需要支持且指派给本人；技术反馈，不展示金额 |
-| `marketing` | 市场 / 运营 | 本人录入的线索；只读，不展示金额 |
-| `sysadmin` | 系统管理员 | 无业务数据权限 |
+| `ceo` / `guo` | 总负责人 | 全公司完整档案、Web 分派与审计 |
+| `sales_a` / `sales_b` / `sales_c` / `sales_d` | AI 专家 | 共享脱敏名录，本人负责客户可完整查看和写入 |
+| `generalist` | AI综合专家 | 已签、FDE交付和曾签约后搁置的完整档案；可追加跟进与编辑 FDE 子状态 |
 
-售前和市场输出会脱敏联系方式。无金额权限时，金额字段从列表、详情和所有看板
-汇总中移除。销售协作客户的金额也不会计入其看板总额。
+专家不能查看他人客户的金额、联系方式、内部备注或跟进明细。汇总金额和成长趋势按本人负责客户过滤。
 越权详情与不存在客户均返回 `404`；操作权限不足返回 `403`；
 未提供有效身份返回 `401`；入参不合法返回 `422`。
 
@@ -127,12 +120,13 @@ python scripts/package_crm_skill.py --check
 | `GET /api/customers` | 权限内客户列表与总数 |
 | `GET /api/customers/{customer_id}` | 主档及全部倒序跟进记录 |
 | `POST /api/customers/{customer_id}/followups` | 新增跟进；自动绑定操作人 |
-| `GET /api/dashboard/summary` | 权限内 KPI、阶段/类型/人员/部门/渠道汇总 |
+| `GET /api/dashboard/summary` | 权限内预计成交、已成交金额和七阶段分布 |
+| `GET /api/dashboard/growth-trends` | 按 UTC 周、月或年返回完整周期；`period` 分别用 YYYY-Www、YYYY-MM 或 YYYY |
 
 列表支持 `keyword`、`customer_type`、`stage`、`priority`、`owner_id`、
 `department_id`、`source_channel`、`need_support`、`last_followup_from`、
 `last_followup_to`、`overdue`、`due_today`，以及 `offset`、`limit`（1–200）。
-所有筛选在 RBAC 范围内取交集。
+板块由 `board` 指定：`opportunity`、`delivery`、`on_hold`。交付目录用 `delivery_status`。类型、阶段、优先级、高优标签和负责人支持重复参数和逗号分隔。
 
 示例：
 
@@ -150,15 +144,14 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/api/customers/cust-00
 
 金额单位为万元。时间在数据库中使用无时区 UTC；带偏移的输入会先转换为 UTC，
 日期筛选、“今天”、本月和逾期计算也统一使用 UTC。
-`last_followup_at` 随最新跟进自动更新；补录旧记录不会倒退主档时间、阶段或计划。
-省略 `next_followup_at` 保留原计划，显式传 `null` 清空计划；董事长和售前所填的
-下次日期只记录于批示/反馈，不改主档。拒绝未来跟进时间。
-逾期指下次日期早于今天且阶段不为“成交 / 搁置 / 流失”。
+`created_at` 由服务端记录且不可修改。新建时可传 `last_followup_at`，留空则使用建档时间。新增跟进可传 `followup_at`，留空则使用当前时间；旧 Web 调用仍可使用 `followup_date`。补录旧记录不会倒退主档时间、阶段或计划。
+省略 `next_followup_at` 保留原计划，显式传 `null` 清空计划；AI 综合专家填写的建议日期记录在跟进中。拒绝未来跟进时间。
+逾期指下次日期早于今天且阶段不为“FDE交付 / 搁置”。
 
 ## 模拟数据与测试
 
-种子包含 18 个账号、150 条客户（代理 55、项目 45、C端 50）、540 条历史跟进及 36 条审计。
-固定基准日为 2026-12-22；覆盖逾期、今日待跟进、未来计划、终态、支持指派、协作和两销售部门样本。
+种子包含 7 个账号、150 条客户、540 条历史跟进、36 条审计及回款流水。
+固定基准日为 2026-12-22；覆盖逾期、今日待跟进、未来计划、终态、支持指派、协作、板块流转和已签转搁置样本。
 重复执行种子不覆盖已有数据。清理测试数据可先停后端，运行
 `python scripts/reset_demo_db.py --yes`；具体工程化启动和角色表见根目录 `README.md`。
 

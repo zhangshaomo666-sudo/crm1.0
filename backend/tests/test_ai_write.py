@@ -88,7 +88,7 @@ def test_ai_write_requires_confirmed_response_and_never_retries(adapter, status,
 @pytest.mark.parametrize("changed_field", ["stage_after", "next_followup_at"])
 def test_ai_write_checks_requested_stage_and_date(adapter, changed_field):
     body = {"content": "confirmed", "followup_method": "电话", "result": "需再跟进",
-            "stage_after": "方案报价", "next_followup_at": "2027-02-10"}
+            "stage_after": "解决方案", "next_followup_at": "2027-02-10"}
     response = {"log_id": "log", "customer_id": "cust-001", "operator_id": "sales_a", **body}
     response[changed_field] = None
     if adapter == "mcp":
@@ -141,16 +141,29 @@ def test_upload_ai_write_exact_name_and_whitelist_updates(remote_crm, package_en
     result, envelope = run_query(
         remote_crm, package_env, "add-followup", "--customer-name", remote_crm["own_name"],
         "--content", "客户确认方案", "--method", "微信", "--result", "实质性洽谈",
-        "--stage", "方案报价", "--next-date", "2027-02-10",
+        "--stage", "解决方案", "--next-date", "2027-02-10",
     )
     successful_data(result, envelope)
     after = http_json(remote_crm, f"/api/customers/{remote_crm['own_id']}", "sales_a")
-    assert after["stage"] == "方案报价"
+    assert after["stage"] == "解决方案"
     assert after["next_followup_at"] == "2027-02-10"
 
 
+def test_upload_timestamps_are_compared_after_normalizing_offsets(remote_crm, package_env):
+    draft = master_payload(customer_name="时间字段演示客户", contact_info="timeline@example.invalid",
+                           last_followup_at="2026-07-01T09:00:00+08:00")
+    created = successful_data(*run_query(remote_crm, package_env, "create-customer", "--confirm",
+                                         "--data", json.dumps(draft, ensure_ascii=False)))
+    assert created["last_followup_at"] == "2026-07-01T01:00:00"
+    args = write_args(remote_crm, **{"customer-id": created["customer_id"], "followup-at": "2026-07-01T07:00:00+08:00"})
+    followup = successful_data(*run_query(remote_crm, package_env, *args))
+    assert followup["followup_at"] == "2026-06-30T23:00:00"
+    detail = http_json(remote_crm, f"/api/customers/{created['customer_id']}", "sales_a")
+    assert detail["last_followup_at"] == created["last_followup_at"]
+
+
 @pytest.mark.parametrize("user,customer", [
-    ("sales_a", "cust-002"), ("presales", "cust-001"), ("marketing", "cust-002"), ("sysadmin", "cust-001"),
+    ("sales_a", "cust-002"), ("generalist", "cust-001"), ("sales_c", "cust-002"),
 ])
 def test_upload_ai_write_rejects_collaboration_support_and_unauthorized(remote_crm, package_env, user, customer):
     before = http_json(remote_crm, "/api/audit-logs")["total"]
@@ -159,7 +172,7 @@ def test_upload_ai_write_rejects_collaboration_support_and_unauthorized(remote_c
         package_env = switched_env(remote_crm, package_env, user)
     result, envelope = run_query(remote_crm, package_env, *args)
     assert result.returncode != 0
-    assert envelope["error"]["code"] == "FORBIDDEN"
+    assert envelope["error"]["code"] == ("NOT_FOUND" if user == "generalist" else "FORBIDDEN")
     assert http_json(remote_crm, "/api/audit-logs")["total"] == before
 
 
@@ -203,7 +216,7 @@ async def test_mcp_writes_call_http_and_cannot_delete(remote_crm, package_env):
                 assert tool.annotations.idempotentHint is False
                 assert tool.annotations.destructiveHint is False
                 assert set(tool.inputSchema["properties"]) == {
-                    "content", "followup_method", "result", "customer_id", "customer_name", "stage_after", "next_followup_at", "user_id",
+                    "content", "followup_method", "result", "customer_id", "customer_name", "stage_after", "next_followup_at", "user_id", "followup_at",
                 }
                 before = http_json(remote_crm, f"/api/customers/{remote_crm['own_id']}", "sales_a")
                 result = await session.call_tool("add-followup", {
@@ -214,7 +227,7 @@ async def test_mcp_writes_call_http_and_cannot_delete(remote_crm, package_env):
                 after = http_json(remote_crm, f"/api/customers/{remote_crm['own_id']}", "sales_a")
                 assert after["next_followup_at"] == before["next_followup_at"]
                 denied = await session.call_tool("add-followup", {
-                    "customer_id": "cust-001", "content": "售前AI不允许写入", "followup_method": "电话", "result": "需再跟进", "user_id": "presales",
+                    "customer_id": "cust-001", "content": "售前AI不允许写入", "followup_method": "电话", "result": "需再跟进", "user_id": "generalist",
                 })
                 assert denied.isError
                 assert denied.structuredContent["error"]["code"] == "FORBIDDEN"
@@ -240,7 +253,7 @@ async def test_mcp_writes_call_http_and_cannot_delete(remote_crm, package_env):
                 assert not updated.isError, updated
                 assert updated.structuredContent["data"]["write_confirmation"]["fields"] == ["remark"]
                 assert http_json(remote_crm, f"/api/customers/{customer_id}", "sales_a")["remark"] == "确认交付安排"
-                denied = await session.call_tool("update-customer", {**patch, "user_id": "presales"})
+                denied = await session.call_tool("update-customer", {**patch, "user_id": "generalist"})
                 assert denied.isError
                 assert denied.structuredContent["error"]["code"] == "FORBIDDEN"
                 invalid = await session.call_tool("update-customer", {**patch, "changes": {"owner_id": "ceo"}})
@@ -250,7 +263,7 @@ async def test_mcp_writes_call_http_and_cannot_delete(remote_crm, package_env):
 
 
 def master_payload(**overrides):
-    return {"customer_name": "澄禾设备", "customer_type": "项目", "contact_name": "宋宁",
+    return {"customer_name": "澄禾设备", "customer_type": "B端", "contact_name": "宋宁",
             "contact_info": "sales@example.com", "source_channel": "推荐", **overrides}
 
 
@@ -259,7 +272,7 @@ def ai_headers(user, *, confirm=True):
 
 
 @pytest.mark.parametrize("user,owner,editable", [
-    ("ceo", "sales_b", "cust-004"), ("sales_director", "sales_b", "cust-002"),
+    ("ceo", None, "cust-004"), ("guo", None, "cust-002"),
     ("sales_a", None, "cust-001"), ("sales_b", "sales_b", "cust-002"),
 ])
 def test_ai_master_permissions_and_true_audit_diff(client, user, owner, editable):
@@ -293,52 +306,20 @@ def test_ai_master_permissions_and_true_audit_diff(client, user, owner, editable
     expected_old = before["estimated_amount"]
     assert old_amount == (None if expected_old is None else format(Decimal(str(expected_old)), ".2f"))
     assert new_amount == "19.50"
-    admin_audit = client.get("/api/audit-logs?source=ai_skill&limit=200", headers=ai_headers("sysadmin")).json()["items"]
-    for record, field in [(created_audit, "contact_info"), (updated_audit, "estimated_amount")]:
-        row = next(item for item in admin_audit if item["id"] == record["id"])
-        masked = next(change for change in row["changes"] if change["field"] == field)
-        assert masked["old"] == masked["new"] == "权限受限"
+    assert client.get("/api/audit-logs", headers=ai_headers("sales_c")).status_code == 403
 
 
-@pytest.mark.parametrize("user", ["chairman", "presales", "sysadmin", "disabled_demo"])
-def test_ai_master_rejects_read_only_and_disabled_roles(client, db, user, request):
-    if user == "chairman":
-        request.getfixturevalue("legacy_chairman")
+@pytest.mark.parametrize("user", ["generalist", "disabled_demo"])
+def test_ai_master_rejects_read_only_and_disabled_roles(client, db, user):
     if user == "disabled_demo":
         from backend.models import Role, User
-        db.add(User(user_id=user, name="停用业务员", job_title="客户经理", role=Role.SALESPERSON,
+        db.add(User(user_id=user, name="停用业务员", job_title="客户经理", role=Role.AI_EXPERT,
                     department_id="sales", is_active=False))
         db.commit()
     headers = ai_headers(user)
     assert client.post("/api/customers", headers=headers, json=master_payload()).status_code == 403
-    assert client.patch("/api/customers/cust-001", headers=headers, json={"remark": "拒绝"}).status_code == 403
+    assert client.patch("/api/customers/cust-005", headers=headers, json={"remark": "拒绝"}).status_code == 403
     assert client.get("/api/audit-logs", headers=ai_headers("ceo")).json()["total"] == 36
-
-
-def test_ai_master_scope_marketing_and_system_owned_fields(client, outside_salesperson):
-    assert client.post("/api/customers", headers=ai_headers("sales_a"), json=master_payload(owner_id="sales_b")).status_code == 403
-    assert client.post("/api/customers", headers=ai_headers("sales_director"), json=master_payload(owner_id=outside_salesperson)).status_code == 403
-    assert client.patch("/api/customers/cust-004", headers=ai_headers("sales_director"), json={"remark": "跨部门"}).status_code == 404
-    assert client.patch("/api/customers/cust-002", headers=ai_headers("sales_a"), json={"remark": "协作只读"}).status_code == 403
-    assert client.post("/api/customers", headers=ai_headers("marketing"), json=master_payload()).status_code == 403
-    assert client.patch("/api/customers/cust-002", headers=ai_headers("marketing"), json={"remark": "已分配"}).status_code == 403
-    for field in ("owner_id", "created_by_id", "department_id", "last_followup_at", "collaborator_ids"):
-        assert client.patch("/api/customers/cust-001", headers=ai_headers("ceo"), json={field: "sales_a"}).status_code == 422
-    assert client.patch("/api/customers/cust-001/assignment", headers=ai_headers("ceo"), json={"owner_id": "sales_b"}).status_code == 403
-    assert client.patch("/api/customers/cust-001", headers=ai_headers("ceo"), json={}).status_code == 422
-    assert client.get("/api/audit-logs", headers=ai_headers("ceo")).json()["total"] == 36
-    lead = client.post("/api/customers", headers={"X-User-Id": "marketing"}, json=master_payload())
-    assert lead.status_code == 201, lead.text
-    path = "/api/customers/" + lead.json()["customer_id"]
-    assert client.patch(path, headers=ai_headers("marketing"), json={"estimated_amount": "1"}).status_code == 403
-    edited = client.patch(path, headers=ai_headers("marketing"), json={"remark": "等待市场确认"})
-    assert edited.status_code == 200 and edited.json()["remark"] == "等待市场确认"
-    assert "estimated_amount" not in edited.json()
-    assert edited.json()["contact_info"] == "s***@example.com"
-    assert client.patch(path + "/assignment", headers=ai_headers("ceo") | {"X-Client-Source": "web"},
-                        json={"owner_id": "sales_b"}).status_code == 200
-    assert client.get(path, headers=ai_headers("marketing")).json()["permissions"]["can_edit"] is False
-    assert client.patch(path, headers=ai_headers("marketing"), json={"remark": "已分配只读"}).status_code == 403
 
 
 def test_ai_master_confirm_and_duplicates_are_enforced_server_side(client):

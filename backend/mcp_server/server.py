@@ -11,7 +11,7 @@ from pydantic import Field
 from backend.core.config import Settings
 from backend.mcp_server.runtime import TOOL_INPUTS, ToolRuntime, error_result
 from backend.models import CustomerStage, CustomerType, FollowupMethod, FollowupResult, Priority
-from datetime import date
+from datetime import date, datetime
 from backend.schemas.ai_tools import DateRange
 from backend.schemas.customer_write import CustomerCreate, CustomerUpdate
 
@@ -125,7 +125,7 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
         days_overdue: DayCount = 1, limit: PageLimit = 15, offset: PageOffset = 0,
         user_id: str | None = None,
     ) -> CallToolResult:
-        """查询至少逾期指定天数的可见客户；成交、搁置、流失不视为逾期。"""
+        """查询至少逾期指定天数的可见客户；FDE交付与搁置不视为逾期。"""
         return call("get_overdue_followups", {
             "days_overdue": days_overdue, "limit": limit, "offset": offset,
             "user_id": user_id,
@@ -151,12 +151,14 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
         stage_after: CustomerStage | None = None,
         next_followup_at: date | None = None,
         user_id: str | None = None,
+        followup_at: datetime | None = None,
     ) -> CallToolResult:
-        """追加跟进；ID 与精确名称二选一，可选阶段及下次日期。"""
+        """追加跟进；ID 与精确名称二选一，可选本次跟进时间、阶段及下次日期。"""
         return call("add-followup", {
             "content": content, "followup_method": followup_method, "result": result,
             "customer_id": customer_id, "customer_name": customer_name,
             "stage_after": stage_after, "next_followup_at": next_followup_at, "user_id": user_id,
+            "followup_at": followup_at,
         })
 
     @server.tool(name="create-customer", structured_output=False, annotations=append_annotations)

@@ -106,6 +106,7 @@ def get_pipeline_summary(
         ),
         "date_basis": "last_followup_at",
     }
-    if "estimated_amount_total" in summary:
-        result["estimated_amount_total"] = summary["estimated_amount_total"]
+    for field in ("estimated_amount_total", "closed_amount_total"):
+        if field in summary:
+            result[field] = summary[field]
     return result

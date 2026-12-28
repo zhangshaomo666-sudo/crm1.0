@@ -5,12 +5,14 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.core.errors import ForbiddenError, NotFoundError, ValidationError
-from backend.core.rbac import can_assign_customer, department_scope, require_customer, serialize_customer, visible_customers_statement
+from backend.core.errors import ForbiddenError, ValidationError
+from backend.core.rbac import can_assign_customer, can_view_amount, require_customer, visible_customers_statement
 from backend.models import Customer, Role, User
 from backend.schemas.assignment import CustomerAssignment
 from backend.services.audit import field_changes, record_audit, validate_source
 from backend.services.customers import get_customer_detail
+from backend.services.serialization import serialize_customer
+from backend.services.customer_state import reserve_customer_write
 
 
 def normalize_name(value: str | None) -> str:
@@ -43,13 +45,14 @@ def check_duplicates(session: Session, actor: User, *, name=None, phone=None, ex
             fields.append("phone")
         if not fields:
             continue
-        if customer.customer_id not in visible_ids:
+        visible = customer.customer_id in visible_ids
+        if not visible or (fields == ["phone"] and not can_view_amount(actor, customer)):
             hidden = True
             continue
         safe = serialize_customer(actor, customer)
         matches.append({"id": customer.customer_id, "name": customer.customer_name,
-                        "phone": safe["contact_info"], "owner_name": customer.owner.name,
-                        "stage": customer.stage, "match_fields": fields})
+                        "phone": safe.get("contact_info"), "owner_name": customer.owner.name,
+                        "stage": customer.stage, "match_fields": fields if can_view_amount(actor, customer) else ["name"]})
     return {"items": matches, "has_hidden_match": hidden,
             "message": "检测到疑似同名/同号客户，位于其他权限范围，建议联系主管确认" if hidden else ""}
 
@@ -60,23 +63,18 @@ def update_assignment(session: Session, actor: User, customer_id: str, payload: 
         raise ForbiddenError("AI 不允许配置负责人或协作人")
     if not can_assign_customer(actor):
         raise ForbiddenError("当前角色无负责人或协作人配置权限")
-    if actor.role == Role.SYSTEM_ADMIN:
-        customer = session.get(Customer, customer_id)
-        if customer is None:
-            raise NotFoundError("未找到客户")
-    else:
-        customer = require_customer(session, actor, customer_id)
-    allowed_departments = department_scope(session, actor.department_id) if actor.role == Role.DEPARTMENT_MANAGER else None
+    reserve_customer_write(session, actor)
+    customer = require_customer(session, actor, customer_id)
 
     def valid_user(user_id: str) -> User:
         user = session.get(User, user_id)
-        if user is None or not user.is_active or user.role not in {Role.SALESPERSON, Role.DEPARTMENT_MANAGER, Role.COMPANY_LEADER}:
+        if user is None or not user.is_active or user.role not in {Role.AI_EXPERT, Role.AI_GENERALIST, Role.COMPANY_LEADER}:
             raise ValidationError("负责人和协作人必须为启用的业务账号")
-        if allowed_departments is not None and user.department_id not in allowed_departments:
-            raise ForbiddenError("部门负责人只能配置本部门及子部门的业务账号")
         return user
 
     new_owner = valid_user(payload.owner_id) if payload.owner_id is not None else customer.owner
+    if new_owner.role == Role.AI_GENERALIST:
+        raise ValidationError("AI 综合专家可参与协作，负责人须为总负责人或 AI 专家")
     new_collaborators = [valid_user(value) for value in payload.collaborator_ids] if payload.collaborator_ids is not None else list(customer.collaborators)
     if new_owner.user_id in {value.user_id for value in new_collaborators}:
         raise ValidationError("负责人无需重复加入协作人")
@@ -97,9 +95,4 @@ def update_assignment(session: Session, actor: User, customer_id: str, payload: 
     except Exception:
         session.rollback()
         raise
-    if actor.role == Role.SYSTEM_ADMIN:
-        return {"customer_id": customer.customer_id, "owner_id": customer.owner_id,
-                "collaborator_ids": [user.user_id for user in customer.collaborators],
-                "permissions": {"can_assign": True, "can_edit": False, "can_followup": False}}
-    # Managers remain within their own department because targets were checked.
     return get_customer_detail(session, actor, customer.customer_id)

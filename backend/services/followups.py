@@ -1,18 +1,18 @@
 """Append-only follow-up history and atomic master-record synchronization."""
 
-from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
-from backend.core.clock import normalize_utc, utc_now
+from backend.core.clock import utc_now
 from backend.core.errors import ForbiddenError, ValidationError
 from backend.core.rbac import (
     require_customer,
     require_followup_permission,
-    serialize_followup,
 )
-from backend.models import Customer, FollowupLog, Role, User
+from backend.models import FollowupLog, Role, User
 from backend.schemas import FollowupCreate
 from backend.services.audit import field_changes, record_audit, validate_source
+from backend.services.customer_state import actual_followup_time, customer_state, reserve_customer_write
+from backend.services.serialization import serialize_followup
 
 
 def add_followup(
@@ -24,21 +24,14 @@ def add_followup(
     source: str = "web",
 ) -> dict:
     validate_source(source)
-    if source == "ai_skill" and actor.role == Role.PRESALES_SUPPORT:
-        raise ForbiddenError("售前支持不能通过 AI 写入跟进，请在 Web 端提交技术反馈")
-    customer = require_customer(session, actor, customer_id)
-    require_followup_permission(actor, customer)
     if source == "ai_skill":
-        allowed = {"followup_method", "content", "result", "stage_after", "next_followup_at"}
+        allowed = {"followup_method", "content", "result", "stage_after", "next_followup_at", "followup_at"}
         if payload.model_fields_set - allowed:
-            raise ValidationError("AI 跟进仅允许内容、方式、结果、阶段及下次跟进日期")
-    annotation_only = actor.role in {Role.DECISION_MAKER, Role.PRESALES_SUPPORT}
+            raise ValidationError("AI 跟进仅允许内容、方式、结果、阶段、本次跟进时间及下次跟进日期")
+    annotation_only = actor.role == Role.AI_GENERALIST
     if annotation_only and payload.stage_after is not None:
-        raise ForbiddenError("当前角色只能补充批示或技术反馈，不能修改客户阶段")
-    now = utc_now()
-    occurred_at = normalize_utc(payload.followup_date) if payload.followup_date else now
-    if occurred_at > now:
-        raise ValidationError("跟进时间不能晚于当前时间")
+        raise ForbiddenError("AI 综合专家不能修改客户销售阶段")
+    occurred_at = actual_followup_time(payload.followup_at or payload.followup_date, utc_now())
     log = FollowupLog(
         customer_id=customer_id,
         operator_id=actor.user_id,
@@ -51,28 +44,24 @@ def add_followup(
         stage_after=payload.stage_after,
     )
     try:
+        reserve_customer_write(session, actor)
+        customer = require_customer(session, actor, customer_id)
+        require_followup_permission(actor, customer)
         session.add(log)
-        before = {"stage": customer.stage, "next_followup_at": customer.next_followup_at}
-        # Backfilled history must not rewind current plans or stage. Technical
-        # feedback and leadership annotations retain the owner's business plan.
-        # The timestamp guard is in SQL so simultaneous writers cannot move it
-        # backwards after reading the same earlier version of the customer.
-        changes = {"last_followup_at": occurred_at}
-        if not annotation_only:
+        changes = {}
+        if customer.last_followup_at is None or occurred_at >= customer.last_followup_at:
+            changes["last_followup_at"] = occurred_at
             if payload.stage_after is not None:
                 changes["stage"] = payload.stage_after
-            if "next_followup_at" in payload.model_fields_set:
+            if not annotation_only and "next_followup_at" in payload.model_fields_set:
                 changes["next_followup_at"] = payload.next_followup_at
-        updated = session.execute(
-            update(Customer).where(
-                Customer.customer_id == customer_id,
-                or_(Customer.last_followup_at.is_(None), Customer.last_followup_at <= occurred_at),
-            ).values(**changes)
-        )
-        differences = field_changes(before, {name: value for name, value in changes.items() if name in before}) if updated.rowcount else []
+            if "stage" in changes:
+                customer_state(changes, customer)
+        differences = field_changes({name: getattr(customer, name) for name in changes}, changes)
+        for name, value in changes.items():
+            setattr(customer, name, value)
         record_audit(session, actor, source=source, action="add_followup", customer=customer,
-                     summary="新增跟进记录" + ("，更新阶段" if payload.stage_after is not None else "")
-                     + ("，更新下次跟进日期" if "next_followup_at" in payload.model_fields_set else ""), changes=differences)
+                     summary="新增跟进记录", changes=differences)
         session.commit()
         session.refresh(log)
     except Exception:

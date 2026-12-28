@@ -100,7 +100,7 @@ CLI 在 stdout 输出一个 JSON 对象；成功退出码为 0，失败为非 0�
   "ok": true,
   "context": {
     "user_id": "sales_a",
-    "role": "salesperson",
+    "role": "ai_expert",
     "scope": "当前账号的权限范围",
     "as_of_date": "2026-12-22",
     "timezone": "UTC"
@@ -124,7 +124,7 @@ SDK 层对不符合工具 JSON Schema 的请求也可能直接返回协议工具
 .\.venv\Scripts\python.exe -m backend.mcp_server.crm_cli add-followup --customer-id cust-001 --content "已确认需求，等待方案" --method 电话 --result 需再跟进
 ```
 
-可选 `--stage 方案报价`、`--next-date 2027-01-10`；省略则保留原阶段和计划日期。
+可选 `--followup-at 2026-12-21T11:30:00+08:00`、`--stage 解决方案`、`--next-date 2027-01-10`。省略跟进时间时由后端记录当前时间；省略阶段或下次日期时保留原值。
 不支持其他修改字段，且不能删除客户或记录。网络中断时写入状态可能未确认，应先查询，
 禁止自动重复提交。正常 Web 端售前技术反馈规则保持不变，AI 来源售前写入被阻止。
 
@@ -133,8 +133,7 @@ SDK 层对不符合工具 JSON Schema 的请求也可能直接返回协议工具
 CLI 的 `create-customer --data '<JSON>' --confirm` 对应 MCP 的 `customer` 与 `confirm`，
 `update-customer --customer-id cust-001 --data '<JSON>'` 对应 MCP 的 `customer_id` 与 `changes`。
 编辑禁止修改负责人、创建人、部门、最近跟进时间及协作人。公司负责人可在全公司建档与编辑，
-部门负责人限本部及子部门，业务员限本人负责的客户。市场专员 Web 可在自己名下建档，
-AI 仅可编辑其本人录入且尚未分配的线索，禁改金额。董事长、售前、运维和停用账号不能建档或编辑。
+AI 专家只可编辑本人负责的客户，AI 综合专家只可在其范围内追加跟进及更新 FDE 子状态。AI 建档只能由当前账号负责。
 成功返回客户 ID 和写入回执。失败或结果未确认时先查询核实，禁止自动重试。
 
 通用 AI 助理可导入 [crm_skill.md](../../skill/crm_skill.md) 作为 Prompt。

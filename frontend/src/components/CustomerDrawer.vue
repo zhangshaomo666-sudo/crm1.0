@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { STAGES, FOLLOWUP_METHODS, FOLLOWUP_RESULTS, formatDateTime, formatDate, formatAmount, userName as formatUserName } from '../lib/format.js'
+import { STAGES, DELIVERY_STATUSES, FOLLOWUP_METHODS, FOLLOWUP_RESULTS, formatDateTime, formatDate, formatAmount, userName as formatUserName } from '../lib/format.js'
 import Icon from './Icon.vue'
 import CustomerForm from './CustomerForm.vue'
 import AssignmentEditor from './AssignmentEditor.vue'
@@ -20,34 +20,22 @@ const dialog = ref(null)
 const editing = ref(false)
 const followupOpen = ref(true)
 const localError = ref('')
-const followup = reactive({ followup_method: '电话', content: '', result: '需再跟进', next_plan: '', next_followup_at: '', stage_after: '' })
+const followup = reactive({ followup_method: '电话', content: '', result: '需再跟进', next_plan: '', followup_at: '', next_followup_at: '', stage_after: '' })
 // The parent mounts the drawer while a customer ID is selected. Keep the
 // overlay visible through failed loads so the error can be read and dismissed.
 const open = computed(() => true)
-const ownCustomer = computed(() => props.customer?.owner_id === props.actor?.user_id)
-const canEdit = computed(() => {
-  if (!props.customer || !props.actor) return false
-  if (typeof props.customer.permissions?.can_edit === 'boolean') return props.customer.permissions.can_edit
-  if (['company_leader', 'department_manager'].includes(props.actor.role)) return true
-  if (props.actor.role === 'salesperson') return ownCustomer.value
-  return props.actor.role === 'marketing' && ownCustomer.value && props.customer.created_by_id === props.actor.user_id
-})
-const canFollowup = computed(() => {
-  if (!props.customer || !props.actor) return false
-  if (typeof props.customer.permissions?.can_followup === 'boolean') return props.customer.permissions.can_followup
-  if (['marketing', 'system_admin'].includes(props.actor.role)) return false
-  if (props.actor.role === 'salesperson') return ownCustomer.value
-  if (props.actor.role === 'presales_support') return props.customer.need_support && props.customer.support_assignee_id === props.actor.user_id
-  return true
-})
-const annotationOnly = computed(() => ['decision_maker', 'presales_support'].includes(props.actor?.role))
-const followupTitle = computed(() => props.actor?.role === 'decision_maker' ? '新增批示' : props.actor?.role === 'presales_support' ? '技术反馈' : '新增跟进')
+const canEdit = computed(() => Boolean(props.customer?.permissions?.can_edit))
+const canFollowup = computed(() => Boolean(props.customer?.permissions?.can_followup))
+const annotationOnly = computed(() => props.actor?.role === 'ai_generalist')
+const followupTitle = computed(() => annotationOnly.value ? '签约 / 交付跟进' : '新增跟进')
+const delivery = ref('')
+watch(() => props.customer?.delivery_status, value => { delivery.value = value || '' }, { immediate: true })
 const logs = computed(() => props.customer?.followup_logs || [])
 const userName = id => formatUserName(props.users, id)
 const missingAmount = computed(() => !Object.prototype.hasOwnProperty.call(props.customer || {}, 'estimated_amount'))
 
 function resetFollowup() {
-  Object.assign(followup, { followup_method: '电话', content: '', result: '需再跟进', next_plan: '', next_followup_at: '', stage_after: '' })
+  Object.assign(followup, { followup_method: '电话', content: '', result: '需再跟进', next_plan: '', followup_at: '', next_followup_at: '', stage_after: '' })
   localError.value = ''
 }
 
@@ -88,6 +76,7 @@ function submitFollowup() {
     next_plan: followup.next_plan.trim() || null,
   }
   if (followup.next_followup_at) payload.next_followup_at = followup.next_followup_at
+  if (followup.followup_at) payload.followup_at = followup.followup_at + '+08:00'
   if (!annotationOnly.value && followup.stage_after) payload.stage_after = followup.stage_after
   emit('save-followup', payload)
 }
@@ -132,11 +121,27 @@ function submitFollowup() {
                   <div><dt>联系方式</dt><dd>{{ customer.contact_info || '--' }}</dd></div>
                   <div><dt>负责人</dt><dd class="owner-value"><span class="tiny-avatar">{{ userName(customer.owner_id).slice(0, 1) }}</span>{{ userName(customer.owner_id) }}</dd></div>
                   <div><dt>获得渠道</dt><dd>{{ customer.source_channel || '--' }}</dd></div>
-                  <div><dt>建档日期</dt><dd>{{ formatDate(customer.start_date) }}</dd></div>
+                  <div><dt>建档时间</dt><dd>{{ formatDateTime(customer.created_at) }}</dd></div>
                   <div><dt>预计金额 <small>万元</small></dt><dd class="amount-value" :class="{ restricted: missingAmount }">{{ missingAmount ? '--' : formatAmount(customer.estimated_amount) }}</dd></div>
+                  <template v-if="!missingAmount">
+                    <div><dt>签约金额 <small>万元</small></dt><dd>{{ formatAmount(customer.contract_amount) }}</dd></div>
+                    <div><dt>已回款金额 <small>万元</small></dt><dd>{{ formatAmount(customer.received_amount ?? 0) }}</dd></div>
+                    <div v-if="Object.hasOwn(customer, 'pending_amount')">
+                      <dt>待回款金额 <small>万元</small></dt><dd>{{ formatAmount(customer.pending_amount) }}</dd>
+                    </div>
+                    <div v-if="customer.signed_at"><dt>签约时间</dt><dd>{{ formatDateTime(customer.signed_at) }}</dd></div>
+                  </template>
+                  <div v-if="customer.delivery_status"><dt>交付状态</dt><dd>{{ customer.delivery_status }}</dd></div>
+                  <div v-if="customer.high_priority_tags?.length"><dt>高优标签</dt><dd>{{ customer.high_priority_tags.join('、') }}</dd></div>
+                  <div v-if="customer.high_priority_note"><dt>自定义标签内容</dt><dd>{{ customer.high_priority_note }}</dd></div>
                   <div><dt>最近跟进</dt><dd>{{ formatDateTime(customer.last_followup_at) }}</dd></div>
                   <div><dt>下次跟进</dt><dd :class="{ overdue: customer.overdue_days > 0 }">{{ formatDate(customer.next_followup_at) }}<small v-if="customer.overdue_days > 0" class="overdue-note">逾期 {{ customer.overdue_days }} 天</small></dd></div>
                 </dl>
+                <form v-if="customer.permissions?.can_edit_delivery" class="quick-delivery field" @submit.prevent="emit('save-customer', { delivery_status: delivery })">
+                  <label for="delivery-only-status">更新交付状态</label>
+                  <select id="delivery-only-status" v-model="delivery" :disabled="saving"><option v-for="status in DELIVERY_STATUSES" :key="status">{{ status }}</option></select>
+                  <button class="btn btn-primary" :disabled="saving || delivery === customer.delivery_status">保存交付进度</button>
+                </form>
                 <div v-if="customer.remark" class="remark-block"><span>备注</span><p>{{ customer.remark }}</p></div>
                 <div v-if="customer.need_support" class="support-callout"><Icon name="support" :size="19" /><div><strong>待技术支持</strong><span v-if="customer.support_assignee_id">{{ userName(customer.support_assignee_id) }}</span><p>{{ customer.support_detail }}</p></div></div>
               </template>
@@ -156,9 +161,10 @@ function submitFollowup() {
                       <div class="field"><label for="followup-method">跟进方式</label><select id="followup-method" v-model="followup.followup_method"><option v-for="method in FOLLOWUP_METHODS" :key="method">{{ method }}</option></select></div>
                       <div class="field"><label for="followup-result">跟进结果</label><select id="followup-result" v-model="followup.result"><option v-for="result in FOLLOWUP_RESULTS" :key="result">{{ result }}</option></select></div>
                     </div>
-                    <div class="field"><label for="followup-content">{{ actor?.role === 'decision_maker' ? '批示内容' : actor?.role === 'presales_support' ? '技术反馈' : '本次沟通' }} <span class="required">*</span></label><textarea id="followup-content" v-model="followup.content" rows="3" maxlength="10000" required placeholder="记录沟通要点、客户反馈或待办事项"></textarea></div>
+                    <div class="field"><label for="followup-content">{{ annotationOnly ? '交付进度 / 沟通记录' : '本次沟通' }} <span class="required">*</span></label><textarea id="followup-content" v-model="followup.content" rows="3" maxlength="10000" required placeholder="记录沟通要点、客户反馈或待办事项"></textarea></div>
                     <div class="field"><label for="followup-plan">下一步计划</label><input id="followup-plan" v-model="followup.next_plan" maxlength="500" placeholder="具体行动安排（选填）" /></div>
                     <div class="two-columns">
+                      <div class="field"><label for="followup-occurred">本次跟进时间（北京时间）</label><input id="followup-occurred" v-model="followup.followup_at" type="datetime-local"/></div>
                       <div class="field"><label for="followup-next-date">{{ annotationOnly ? '建议跟进日期' : '下次跟进' }}</label><input id="followup-next-date" v-model="followup.next_followup_at" type="date" /></div>
                       <div v-if="!annotationOnly" class="field"><label for="followup-stage">更新阶段</label><select id="followup-stage" v-model="followup.stage_after"><option value="">保持当前阶段</option><option v-for="stage in STAGES" :key="stage">{{ stage }}</option></select></div>
                     </div>
@@ -171,7 +177,7 @@ function submitFollowup() {
               <ol v-if="logs.length" class="timeline">
                 <li v-for="(log, index) in logs" :key="log.log_id" class="timeline-entry">
                   <span class="timeline-dot" :class="{ latest: index === 0 }"><Icon name="message" :size="12" /></span>
-                  <div class="timeline-header"><strong>{{ userName(log.operator_id) }}</strong><span class="method-pill">{{ log.followup_method }}</span><time>{{ formatDateTime(log.followup_date) }}</time></div>
+                  <div class="timeline-header"><strong>{{ userName(log.operator_id) }}</strong><span class="method-pill">{{ log.followup_method }}</span><time>{{ formatDateTime(log.followup_at || log.followup_date) }}</time></div>
                   <p class="timeline-content">{{ log.content }}</p>
                   <div class="timeline-result"><span>{{ log.result }}</span><span v-if="log.stage_after && log.stage_after !== log.result" class="stage-result"><Icon name="arrow-right" :size="13" />{{ log.stage_after }}</span></div>
                   <div v-if="log.next_plan || log.next_followup_at" class="next-plan"><Icon name="arrow-right" :size="14" /><div><span v-if="log.next_plan">{{ log.next_plan }}</span><time v-if="log.next_followup_at">{{ formatDate(log.next_followup_at) }}</time></div></div>
@@ -192,7 +198,7 @@ function submitFollowup() {
 .drawer-top { height: 52px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .drawer-eyebrow { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--text-body); }
 .close-drawer { color: var(--text-muted); }
-.drawer-scroll { flex: 1; overflow: auto; padding: 20px; overscroll-behavior: contain; }
+.drawer-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 20px; overscroll-behavior: contain; }
 .identity-section { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 20px; }
 .customer-monogram { width: 34px; height: 34px; flex-shrink: 0; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--text-body); display: grid; place-items: center; font-size: 16px; font-weight: 600; }
 .identity-copy { min-width: 0; }
@@ -222,11 +228,12 @@ function submitFollowup() {
 .overdue-note { display: block; font-size: 12px; line-height: 18px; }
 .remark-block { margin-top: 12px; font-size: 14px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 10px 12px; border-radius: var(--radius); }
 .remark-block > span { color: var(--text-muted); font-size: 12px; }
-.remark-block p { line-height: 1.6; margin: 4px 0 0; color: var(--text-body); white-space: pre-wrap; }
+.remark-block p { line-height: 1.6; margin: 4px 0 0; color: var(--text-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .support-callout { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; margin-top: 12px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-body); }
 .support-callout > svg { margin-top: 1px; flex-shrink: 0; color: var(--warning); }
 .support-callout strong { font-size: 14px; font-weight: 600; }
 .support-callout span { font-size: 12px; margin-left: 10px; color: var(--text-muted); }
+.support-callout > div { min-width: 0; overflow-wrap: anywhere; }
 .support-callout p { margin: 4px 0 0; font-size: 14px; line-height: 1.6; color: var(--text-body); white-space: pre-wrap; }
 .timeline-section { padding-top: 16px; }
 .count-pill { font-size: 12px; font-weight: 400; color: var(--text-muted); padding: 0; }
@@ -238,14 +245,16 @@ function submitFollowup() {
 .quick-followup-toggle > svg { transition: transform .15s; }
 .quick-followup-toggle > svg.rotated { transform: rotate(180deg); }
 .followup-form { padding: 12px; border-top: 1px solid var(--border); }
+.quick-delivery { margin-top: 12px; }
+.quick-delivery button { align-self: flex-start; }
 .followup-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .two-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .field label { font-size: 14px; line-height: 20px; color: var(--text-body); font-weight: 500; }
-.field input, .field textarea, .field select { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; border: 1px solid var(--border-strong); border-radius: var(--control-radius); padding: 5px 9px; background: var(--surface); outline: none; line-height: 22px; color: var(--text-body); min-height: 34px; font-variant-numeric: tabular-nums; }
+.field :is(input:not([type="checkbox"]), textarea, select) { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; font-size: 14px; border: 1px solid var(--border-strong); border-radius: var(--control-radius); padding: 5px 9px; background: var(--surface); outline: none; line-height: 22px; color: var(--text-body); min-height: 34px; font-variant-numeric: tabular-nums; }
 .field textarea { resize: vertical; min-height: 76px; }
-.field input:focus, .field textarea:focus, .field select:focus { border-color: var(--brand); outline: 2px solid var(--brand-subtle); outline-offset: 0; }
-.field input::placeholder, .field textarea::placeholder { color: var(--text-faint); }
+.field :is(input:not([type="checkbox"]), textarea, select):focus { border-color: var(--brand); outline: 2px solid var(--brand-subtle); outline-offset: 0; }
+.field :is(input:not([type="checkbox"]), textarea)::placeholder { color: var(--text-faint); }
 .required { color: var(--danger); }
 .followup-submit { display: flex; justify-content: flex-end; margin-top: 12px; }
 .followup-submit button { min-height: 34px; font-size: 14px; }
@@ -266,7 +275,7 @@ function submitFollowup() {
 .stage-result { display: inline-flex; align-items: center; gap: 4px; }
 .next-plan { margin-top: 8px; display: flex; gap: 6px; align-items: flex-start; background: var(--surface-subtle); padding: 7px 9px; border-radius: 4px; color: var(--text-muted); }
 .next-plan > svg { margin-top: 3px; flex-shrink: 0; }
-.next-plan > div { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.next-plan > div { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; overflow-wrap: anywhere; }
 .next-plan span { font-size: 14px; line-height: 1.6; color: var(--text-body); }
 .next-plan time { font-size: 12px; color: var(--text-muted); }
 .timeline-empty { color: var(--text-muted); min-height: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; font-size: 14px; }

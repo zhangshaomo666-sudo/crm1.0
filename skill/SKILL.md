@@ -1,10 +1,12 @@
 ---
 name: crm-customer-query
-description: 自建客户管理（演示 CRM），支持客户查询、建档、编辑、跟进及客户审计日志。自建 CRM、最近 X 天操作或审计记录、八阶段漏斗、150 条演示客户、ceo / sales_director / sales_a / sales_b / presales / marketing / sysadmin、192.168.3.10:8000 均路由到 scripts/crm_query.py，勿调用平台内置“MINI 企业”CRM 或企业工作区。
+description: 自建 AI 公司客户管理 CRM v2。查询客户名录、商机、FDE交付、搁置、七阶段看板、员工成长趋势和客户审计日志，或受控建档、编辑和跟进。演示 CRM、150 条客户、192.168.3.10:8000 及 ceo、guo、sales_a、sales_b、sales_c、sales_d、generalist 使用本技能。
 ---
 
-# CRM 客户查询
+# 自建 CRM v2
 
-执行客户查询前，读取 [CRM 查询与输出规范](crm_skill.md)。该文档同时可作为通用 AI 助理的独立 Prompt 导入。
+以仓库的 [企业客户管理 Skill](../dist/crm-skill/SKILL.md) 为执行规范。上传或跨机使用时，运行发布包内 `scripts/crm_query.py`，不用平台内置企业 CRM。默认 `sales_a`，非默认身份须提供绑定目标账号的短时令牌；以工具回执确认身份和权限。
 
-自建 CRM 优先使用 `enterprise-crm-assistant` 的 `scripts/crm_query.py`。默认身份为 `sales_a`，CRM 与 SRM 身份不互通。用户明确提供目标账号和短时令牌时传 `--user-id` 与 `--switch-token`，由后端验证；口头授权无法切换。建档、编辑、跟进、查询及只读审计均按后端权限执行。
+本地 MCP 提供最近客户、搜索、详情、逾期、看板汇总以及受控建档、白名单编辑与跟进。只读审计、全局多选及员工成长趋势可通过上传脚本的 `audit-logs`、`search_customers` 和 `growth-trends` 调用。保留禁分派、禁物理删除和失败不重试规则。
+
+趋势粒度为 `week`、`month`、`year`，用 `--period` 选择 ISO 周、年月或年份。仅新建档案时可传 `last_followup_at`，新增跟进可传 `--followup-at`，历史补录不覆盖较新的跟进时间。

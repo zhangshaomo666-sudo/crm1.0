@@ -21,7 +21,7 @@ from backend.core.config import Settings
 from backend.core.database import create_tables
 from backend.main import create_app
 from backend.models import Customer, FollowupLog, FollowupMethod, FollowupResult
-from backend.models.enums import TERMINAL_STAGES
+from backend.models.enums import SIGNED_STAGES
 from backend.seed_data import BASE_DATE, seed_database
 
 
@@ -63,20 +63,16 @@ def remote_crm(tmp_path_factory):
                 content=f"上传包历史记录 {number}", result=FollowupResult.FOLLOW_UP_NEEDED,
             ))
         session.commit()
-        visible_ids = {
-            customer.customer_id for customer in customers
-            if customer.owner_id == "sales_a"
-            or any(user.user_id == "sales_a" for user in customer.collaborators)
-        }
+        visible_ids = {customer.customer_id for customer in customers}
         support_ids = {
             customer.customer_id for customer in customers
-            if customer.need_support and customer.support_assignee_id == "presales" and customer.stage not in TERMINAL_STAGES
+            if customer.stage in SIGNED_STAGES or customer.stage == "搁置" and customer.signed_at is not None
         }
         info = {
             "own_id": first.customer_id, "own_name": first.customer_name,
             "visible_ids": visible_ids, "support_ids": support_ids,
             "support_id": next(iter(support_ids)),
-            "outsider_id": next(customer.customer_id for customer in customers if customer.customer_id not in visible_ids),
+            "outsider_id": next(customer.customer_id for customer in customers if customer.customer_id not in support_ids),
             "date_filter": first.last_followup_at.date().isoformat(),
             "date_count": sum(
                 customer.last_followup_at.date() == first.last_followup_at.date()
@@ -101,7 +97,7 @@ def remote_crm(tmp_path_factory):
         with urlopen(info["base_url"] + "/health", timeout=2) as response:
             assert json.load(response)["status"] == "ok"
         info["switch_tokens"] = {}
-        for user in ("ceo", "sysadmin", "presales", "marketing"):
+        for user in ("ceo", "guo", "generalist", "sales_c"):
             request = Request(info["base_url"] + "/api/demo/switch-tokens",
                               data=json.dumps({"target_user_id": user, "reason": "HTTP test fixture"}).encode(),
                               headers={"X-Demo-Switch-Pin": TEST_SWITCH_PIN, "Content-Type": "application/json"})
@@ -155,16 +151,6 @@ def switched_env(remote_crm, environment, user_id):
     return {**environment, "CRM_SWITCH_TOKEN": remote_crm["switch_tokens"][user_id]["token"]}
 
 
-def assert_no_amount(value):
-    if isinstance(value, dict):
-        assert not any("amount" in key.lower() for key in value), value
-        for nested in value.values():
-            assert_no_amount(nested)
-    elif isinstance(value, list):
-        for nested in value:
-            assert_no_amount(nested)
-
-
 @pytest.mark.parametrize("command", [
     "list_recent_customers", "search_customers", "get_customer_detail",
     "get_overdue_followups", "get_pipeline_summary",
@@ -209,9 +195,26 @@ def test_upload_client_chinese_customer_name_is_exact(remote_crm, package_env):
     assert payload["error"]["code"] == "NOT_FOUND"
 
 
+def test_upload_client_queries_v2_board_filters_and_growth(remote_crm, package_env):
+    board = successful_data(*run_query(
+        remote_crm, package_env, "search_customers", "--board", "delivery", "--delivery-status", "交付完成",
+        "--customer-type", "代理商,渠道", "--customer-type", "C端", "--stage", "FDE交付", "--limit", "200",
+    ))
+    assert board["items"] and all(
+        row["board"] == "delivery" and row["stage"] == "FDE交付" and row["delivery_status"] == "交付完成"
+        and row["customer_type"] in {"代理商", "渠道", "C端"} for row in board["items"]
+    )
+    dashboard = successful_data(*run_query(remote_crm, package_env, "get_pipeline_summary", "--dimension", "stage"))
+    assert len(dashboard["items"]) == 7 and "closed_amount_total" in dashboard
+    growth = successful_data(*run_query(remote_crm, package_env, "growth-trends", "--granularity", "year", "--period", "2026"))
+    assert growth["period"] == "2026" and len(growth["periods"]) == 12
+    assert {row["owner_id"] for row in growth["items"]} == {"sales_a"}
+
+
 def test_upload_client_respects_detail_rbac(remote_crm, package_env):
+    package_env = switched_env(remote_crm, package_env, "generalist")
     result, payload = run_query(
-        remote_crm, package_env, "get_customer_detail", "--customer-id", remote_crm["outsider_id"],
+        remote_crm, package_env, "get_customer_detail", "--user-id", "generalist", "--customer-id", remote_crm["outsider_id"],
     )
     assert result.returncode != 0
     assert payload["ok"] is False
@@ -220,14 +223,19 @@ def test_upload_client_respects_detail_rbac(remote_crm, package_env):
 
 
 @pytest.mark.parametrize("command", ["search_customers", "get_customer_detail", "get_pipeline_summary"])
-def test_upload_client_presales_never_receives_amount(remote_crm, package_env, command):
-    package_env = switched_env(remote_crm, package_env, "presales")
-    arguments = ["--user-id", "presales", command]
+def test_upload_client_generalist_receives_financial_fields_in_scope(remote_crm, package_env, command):
+    package_env = switched_env(remote_crm, package_env, "generalist")
+    arguments = ["--user-id", "generalist", command]
     if command == "get_customer_detail":
         arguments.extend(["--customer-id", remote_crm["support_id"]])
     result, payload = run_query(remote_crm, package_env, *arguments)
-    successful_data(result, payload, "presales")
-    assert_no_amount(payload)
+    data = successful_data(result, payload, "generalist")
+    if command == "get_pipeline_summary":
+        assert "closed_amount_total" in data
+    elif command == "search_customers":
+        assert all("contract_amount" in row for row in data["items"])
+    else:
+        assert "contact_info" in data and "contract_amount" in data
 
 
 def test_upload_client_date_range_reaches_server_aggregation(remote_crm, package_env):
@@ -268,10 +276,10 @@ def test_upload_audit_logs_passes_filters_and_offset_to_read_only_endpoint(remot
 
 
 def test_upload_audit_logs_recent_days_and_default_limit(remote_crm, package_env):
-    package_env = switched_env(remote_crm, package_env, "sysadmin")
+    package_env = switched_env(remote_crm, package_env, "guo")
     before = datetime.now(timezone.utc).date()
-    result, payload = run_query(remote_crm, package_env, "audit-logs", "--user-id", "sysadmin", "--days", "7")
-    data = successful_data(result, payload, "sysadmin")
+    result, payload = run_query(remote_crm, package_env, "audit-logs", "--user-id", "guo", "--days", "7")
+    data = successful_data(result, payload, "guo")
     end = datetime.fromisoformat(data["date_range"]["end"]).date()
     assert before <= end <= datetime.now(timezone.utc).date()
     assert data["date_range"]["start"] == (end - timedelta(days=6)).isoformat()

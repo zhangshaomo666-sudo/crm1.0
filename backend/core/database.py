@@ -45,7 +45,9 @@ def create_db_engine(settings: Settings, *, read_only: bool = False) -> Engine:
 
 def create_tables(engine: Engine) -> None:
     import backend.models  # noqa: F401 -- register all mappings
+    from backend.core.migrate_v2 import migrate_v2
 
+    migrate_v2(engine)
     Base.metadata.create_all(engine)
     # create_all deliberately does not alter existing tables. Keep the additive
     # demo migration here so an older SQLite database starts without data loss.
@@ -56,6 +58,16 @@ def create_tables(engine: Engine) -> None:
                 connection.execute(text("ALTER TABLE audit_logs ADD COLUMN changes_json TEXT"))
             if "switch_token_id" not in columns:
                 connection.execute(text("ALTER TABLE audit_logs ADD COLUMN switch_token_id VARCHAR(36)"))
+            connection.execute(text("UPDATE customers SET last_followup_at = created_at WHERE last_followup_at IS NULL"))
+            connection.execute(text("""
+                UPDATE users SET name='AI综合专家', job_title='AI综合专家' WHERE role='ai_generalist'
+                    AND (name<>'AI综合专家' OR job_title<>'AI综合专家')
+            """))
+            connection.execute(text("""
+                UPDATE customers SET high_priority_tags=json_insert(high_priority_tags, '$[#]', '自定义')
+                WHERE priority='高' AND length(trim(high_priority_note))>0
+                    AND NOT EXISTS (SELECT 1 FROM json_each(high_priority_tags) WHERE value='自定义')
+            """))
 
 
 def make_session_factory(engine: Engine):

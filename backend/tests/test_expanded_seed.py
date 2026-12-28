@@ -42,16 +42,15 @@ def test_expanded_seed_exact_counts_distribution_and_masked_uniqueness(db):
     assert len(customers) == 150
     assert len(logs) == 540
     user_ids = {user.user_id for user in users}
-    assert user_ids == {"ceo", "sales_director", "sales_a", "sales_b", "presales", "marketing", "sysadmin"}
-    assert sum(user.role == Role.SALESPERSON for user in users) == 2
-    assert Counter(row.owner_id for row in customers) == {"sales_a": 72, "sales_b": 72, "marketing": 6}
+    assert user_ids == {"ceo", "guo", "sales_a", "sales_b", "sales_c", "sales_d", "generalist"}
+    assert sum(user.role == Role.AI_EXPERT for user in users) == 4
+    assert set(row.owner_id for row in customers) == {"sales_a", "sales_b", "sales_c", "sales_d"}
     audits = db.scalars(select(AuditLog)).all()
     assert len(audits) == 36
     assert {row.actor_id for row in audits} <= user_ids
     assert {row.operator_id for row in logs} <= user_ids
     assert all(row.created_by_id in user_ids and {user.user_id for user in row.collaborators} <= user_ids for row in customers)
-    assert all(row.support_assignee_id == ("presales" if row.need_support else None) for row in customers)
-    assert all(row.estimated_amount is None for row in customers if row.owner_id == "marketing")
+    assert all(row.support_assignee_id == ("generalist" if row.need_support else None) for row in customers)
     assert 8_000 < sum(row.estimated_amount or 0 for row in customers) < 10_000
     assert any(row.owner_id == "sales_a" and row.need_support and row.next_followup_at < BASE_DATE for row in customers)
     assert Counter(customer.stage for customer in customers) == STAGE_COUNTS
@@ -65,7 +64,7 @@ def test_expanded_seed_exact_counts_distribution_and_masked_uniqueness(db):
     assert all(BASE_DATE - timedelta(days=60) <= log.followup_date.date() <= BASE_DATE for log in logs)
     assert 25 <= sum(log.followup_date.date() >= BASE_DATE - timedelta(days=7) for log in logs) <= 35
     assert sum(row.need_support for row in customers) == 20
-    assert sum(row.next_followup_at < BASE_DATE and row.stage.value not in {"成交", "搁置", "流失"} for row in customers) == 22
+    assert sum(row.next_followup_at < BASE_DATE and row.stage.value not in {"FDE交付", "搁置"} for row in customers) == 22
 
 
 def test_anchor_ids_roles_and_relationships_preserved(db):
@@ -82,19 +81,6 @@ def test_anchor_ids_roles_and_relationships_preserved(db):
 
 def test_expanded_seed_is_byte_value_reproducible():
     assert snapshot() == snapshot()
-
-
-def test_sales_director_sees_both_salespeople_and_neither_sees_market_queue(client, auth):
-    def ids(actor):
-        response = client.get("/api/customers?limit=200", headers=auth(actor))
-        assert response.status_code == 200
-        return {row["customer_id"] for row in response.json()["items"]}
-
-    director, first, second = (ids(actor) for actor in ("sales_director", "sales_a", "sales_b"))
-    assert len(director) == 144 and director == first | second
-    assert first - second and second - first and first & second
-    assert client.get("/api/customers/cust-004", headers=auth("sales_director")).status_code == 404
-    assert client.get("/api/customers/cust-004", headers=auth("ceo")).status_code == 200
 
 
 def test_reset_cli_rebuilds_scaled_database_and_keeps_backup(tmp_path):

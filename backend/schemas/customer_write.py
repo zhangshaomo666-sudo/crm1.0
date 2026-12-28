@@ -1,15 +1,23 @@
 """Customer mutation inputs; ownership and audit fields are server-controlled."""
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.core.clock import utc_today
-from backend.models import CustomerStage, CustomerType, Priority, SourceChannel
+from backend.models import CustomerStage, CustomerType, DeliveryStatus, HighPriorityTag, Priority, SourceChannel
 
 
-class CustomerCreate(BaseModel):
+class CustomerBusinessFields(BaseModel):
+    delivery_status: DeliveryStatus | None = None
+    high_priority_tags: list[HighPriorityTag] = Field(default_factory=list, max_length=5)
+    high_priority_note: str | None = Field(default=None, max_length=2000)
+    contract_amount: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=2)
+    received_amount: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=14, decimal_places=2)
+
+
+class CustomerCreate(CustomerBusinessFields):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     customer_name: str = Field(min_length=1, max_length=200)
@@ -20,6 +28,7 @@ class CustomerCreate(BaseModel):
     stage: CustomerStage = CustomerStage.INITIAL_CONTACT
     priority: Priority = Priority.MEDIUM
     start_date: date = Field(default_factory=utc_today)
+    last_followup_at: datetime | None = None
     owner_id: str | None = Field(default=None, min_length=1, max_length=36)
     estimated_amount: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=2)
     need_support: bool = False
@@ -29,7 +38,7 @@ class CustomerCreate(BaseModel):
     remark: str | None = Field(default=None, max_length=10000)
 
 
-class CustomerUpdate(BaseModel):
+class CustomerUpdate(CustomerBusinessFields):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     customer_name: str | None = Field(default=None, min_length=1, max_length=200)

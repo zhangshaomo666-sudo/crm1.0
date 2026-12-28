@@ -15,6 +15,7 @@ from sqlalchemy import (
     Enum as SAEnum,
     ForeignKey,
     Index,
+    JSON,
     Numeric,
     String,
     Table,
@@ -27,6 +28,7 @@ from backend.core.database import Base
 from backend.models.enums import (
     CustomerStage,
     CustomerType,
+    DeliveryStatus,
     FollowupMethod,
     FollowupResult,
     Priority,
@@ -124,6 +126,7 @@ class Customer(Base):
     contact_name: Mapped[str] = mapped_column(String(100))
     contact_info: Mapped[str] = mapped_column(String(200))
     start_date: Mapped[date] = mapped_column(Date, default=lambda: utc_now().date())
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.user_id"), index=True)
     created_by_id: Mapped[str] = mapped_column(ForeignKey("users.user_id"), index=True)
     department_id: Mapped[str] = mapped_column(
@@ -137,6 +140,12 @@ class Customer(Base):
     )
     priority: Mapped[Priority] = mapped_column(enum_type(Priority, "customer_priority"))
     estimated_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    delivery_status: Mapped[DeliveryStatus | None] = mapped_column(enum_type(DeliveryStatus, "delivery_status"))
+    high_priority_tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    high_priority_note: Mapped[str | None] = mapped_column(Text)
+    contract_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    signed_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    received_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"))
     need_support: Mapped[bool] = mapped_column(Boolean, default=False)
     support_detail: Mapped[str | None] = mapped_column(Text)
     support_assignee_id: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"))
@@ -175,9 +184,19 @@ class FollowupLog(Base):
     result: Mapped[FollowupResult] = mapped_column(enum_type(FollowupResult, "followup_result"))
     next_plan: Mapped[str | None] = mapped_column(String(500))
     next_followup_at: Mapped[date | None] = mapped_column(Date)
-    stage_after: Mapped[CustomerStage | None] = mapped_column(
-        enum_type(CustomerStage, "followup_stage_after")
-    )
+    # Preserve historical stage labels even if they no longer exist on the master.
+    stage_after: Mapped[str | None] = mapped_column(String(24))
 
     customer: Mapped[Customer] = relationship(back_populates="followup_logs")
     operator: Mapped[User] = relationship()
+
+
+class CustomerPaymentLog(Base):
+    __tablename__ = "customer_payment_logs"
+    __table_args__ = (Index("ix_payment_owner_date", "owner_id", "recorded_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    customer_id: Mapped[str] = mapped_column(ForeignKey("customers.customer_id"), index=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.user_id"))
+    delta_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)

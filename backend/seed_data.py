@@ -15,11 +15,12 @@ from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
 from backend.core.database import create_db_engine, create_tables, make_session_factory
+from backend.core.migrate_v2 import V2_DEPARTMENTS, V2_USERS
 from backend.models import (
-    AuditLog, Customer, CustomerStage, CustomerType, Department, FollowupLog,
-    FollowupMethod, FollowupResult, Priority, Role, SourceChannel, User,
+    AuditLog, Customer, CustomerPaymentLog, CustomerStage, CustomerType, Department, DeliveryStatus,
+    FollowupLog, FollowupMethod, FollowupResult, HighPriorityTag, Priority, Role, SourceChannel, User,
 )
-from backend.models.enums import TERMINAL_STAGES
+from backend.models.enums import SIGNED_STAGES, TERMINAL_STAGES
 
 BASE_DATE = date(2026, 12, 22)
 RANDOM_SEED = 20261222
@@ -29,39 +30,30 @@ TOTAL_AUDIT_LOGS = 36
 STAGE_COUNTS = {
     CustomerStage.INITIAL_CONTACT: 30, CustomerStage.REQUIREMENTS: 28,
     CustomerStage.PROPOSAL: 24, CustomerStage.NEGOTIATION: 18,
-    CustomerStage.COOPERATION_DETAILS: 12, CustomerStage.WON: 18,
-    CustomerStage.ON_HOLD: 10, CustomerStage.LOST: 10,
+    CustomerStage.SIGNED: 12, CustomerStage.DELIVERY: 18, CustomerStage.ON_HOLD: 20,
 }
-TYPE_COUNTS = {CustomerType.PROJECT: 45, CustomerType.AGENT: 55, CustomerType.CONSUMER: 50}
-
-DEMO_USERS = (
-    ("ceo", "林总经理", "公司负责人", Role.COMPANY_LEADER, "root"),
-    ("sales_director", "周总监", "销售总监", Role.DEPARTMENT_MANAGER, "sales"),
-    ("sales_a", "业务员A", "客户经理", Role.SALESPERSON, "sales"),
-    ("sales_b", "业务员B", "销售专员", Role.SALESPERSON, "sales"),
-    ("presales", "售前支持", "售前工程师", Role.PRESALES_SUPPORT, "tech"),
-    ("marketing", "市场专员", "线索运营", Role.MARKETING, "operations"),
-    ("sysadmin", "系统管理员", "IT运维", Role.SYSTEM_ADMIN, "tech"),
-)
+TYPE_COUNTS = {CustomerType.BUSINESS: 30, CustomerType.GOVERNMENT: 15, CustomerType.AGENT: 35,
+               CustomerType.CHANNEL: 20, CustomerType.CONSUMER: 50}
+DEMO_USERS = tuple((key, name, title, Role(role), dept) for key, name, title, role, dept in V2_USERS)
 
 # name, type, owner, stage, priority, amount (万元), next-date offset,
-# support assignee. Marketing-owned leads are awaiting assignment.
+# support assignee.
 DEMO_CUSTOMERS = (
-    ("华东启航代理商", CustomerType.AGENT, "sales_a", CustomerStage.NEGOTIATION, Priority.HIGH, "85.00", -5, "presales"),
-    ("南城远联渠道商", CustomerType.AGENT, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "36.50", 0, None),
-    ("北区和序经销商", CustomerType.AGENT, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "68.00", 6, "presales"),
-    ("西岭新澜代理商", CustomerType.AGENT, "marketing", CustomerStage.INITIAL_CONTACT, Priority.LOW, None, -2, None),
-    ("江滨云桥渠道商", CustomerType.AGENT, "sales_b", CustomerStage.WON, Priority.HIGH, "42.00", -10, None),
-    ("滨江智能实验室", CustomerType.PROJECT, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "120.00", -3, "presales"),
-    ("青禾科创园数字化项目", CustomerType.PROJECT, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "260.00", 3, "presales"),
-    ("安澜医院信息中心", CustomerType.PROJECT, "sales_a", CustomerStage.COOPERATION_DETAILS, Priority.HIGH, "180.00", 0, None),
-    ("明川材料研究所", CustomerType.PROJECT, "sales_b", CustomerStage.ON_HOLD, Priority.LOW, "95.00", -12, None),
-    ("澄岳精工产线试点", CustomerType.PROJECT, "sales_b", CustomerStage.NEGOTIATION, Priority.MEDIUM, "73.00", 7, None),
+    ("华东启航代理商", CustomerType.AGENT, "sales_a", CustomerStage.NEGOTIATION, Priority.HIGH, "85.00", -5, "generalist"),
+    ("南城远联渠道商", CustomerType.CHANNEL, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "36.50", 0, None),
+    ("北区和序经销商", CustomerType.AGENT, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "68.00", 6, "generalist"),
+    ("西岭新澜代理商", CustomerType.AGENT, "sales_c", CustomerStage.INITIAL_CONTACT, Priority.LOW, None, -2, None),
+    ("江滨云桥渠道商", CustomerType.CHANNEL, "sales_b", CustomerStage.DELIVERY, Priority.HIGH, "42.00", -10, None),
+    ("滨江智能实验室", CustomerType.BUSINESS, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "120.00", -3, "generalist"),
+    ("青禾科创园数字化项目", CustomerType.BUSINESS, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "260.00", 3, "generalist"),
+    ("安澜医院信息中心", CustomerType.GOVERNMENT, "sales_a", CustomerStage.SIGNED, Priority.HIGH, "180.00", 0, None),
+    ("明川材料研究所", CustomerType.BUSINESS, "sales_b", CustomerStage.ON_HOLD, Priority.LOW, "95.00", -12, None),
+    ("澄岳精工产线试点", CustomerType.BUSINESS, "sales_d", CustomerStage.NEGOTIATION, Priority.MEDIUM, "73.00", 7, None),
     ("张景然", CustomerType.CONSUMER, "sales_a", CustomerStage.INITIAL_CONTACT, Priority.LOW, "0.80", -1, None),
     ("李芷宁", CustomerType.CONSUMER, "sales_b", CustomerStage.REQUIREMENTS, Priority.MEDIUM, "1.20", 2, None),
-    ("王承泽", CustomerType.CONSUMER, "sales_a", CustomerStage.LOST, Priority.LOW, None, -8, None),
-    ("赵明远", CustomerType.CONSUMER, "sales_a", CustomerStage.PROPOSAL, Priority.HIGH, "2.50", 0, "presales"),
-    ("刘书航", CustomerType.CONSUMER, "sales_b", CustomerStage.WON, Priority.MEDIUM, "1.60", 4, None),
+    ("王承泽", CustomerType.CONSUMER, "sales_a", CustomerStage.ON_HOLD, Priority.LOW, None, -8, None),
+    ("赵明远", CustomerType.CONSUMER, "sales_c", CustomerStage.PROPOSAL, Priority.HIGH, "2.50", 0, "generalist"),
+    ("刘书航", CustomerType.CONSUMER, "sales_d", CustomerStage.DELIVERY, Priority.MEDIUM, "1.60", 4, None),
 )
 
 # Allocate these names in fixture order without consuming the business-data RNG.
@@ -78,7 +70,7 @@ EXPANSION_NAMES = {
         "凌川致远分销", "禾星数码商贸", "望海启元贸易", "谷汀嘉合代理", "溪湾恒越经销",
         "隽禾设备商贸", "朗域渠道运营", "昆澜合川商贸", "新棠设备分销", "南麓合序代理",
     ),
-    CustomerType.PROJECT: (
+    CustomerType.BUSINESS: (
         "松岚园区运营中心", "棠溪智慧仓储项目", "星浦电子质检中心", "海岳机电装备园", "云屿环境监测站",
         "锦澜教育实训中心", "沧麓材料检测中心", "江淮澄星研发中心", "竹湾社区服务中心", "临溪数据中心",
         "长汀智能装备基地", "景峪物流调度中心", "澜溪图书馆", "清浦交付中心", "溪岭节能改造项目",
@@ -100,9 +92,9 @@ EXPANSION_NAMES = {
 
 def _result(stage):
     return {
-        CustomerStage.WON: FollowupResult.WON,
+        CustomerStage.SIGNED: FollowupResult.WON,
+        CustomerStage.DELIVERY: FollowupResult.WON,
         CustomerStage.ON_HOLD: FollowupResult.ON_HOLD,
-        CustomerStage.LOST: FollowupResult.LOST,
     }.get(stage, FollowupResult.SUBSTANTIVE_DISCUSSION)
 
 
@@ -121,7 +113,7 @@ def _add_history(session, customer, now, offsets):
         session.add(FollowupLog(
             log_id=f"seed-log-{customer.customer_id[-3:]}-{position}",
             customer_id=customer.customer_id,
-            operator_id="ceo" if customer.owner_id == "marketing" else customer.owner_id,
+            operator_id=customer.owner_id,
             followup_date=now - timedelta(days=days),
             followup_method=methods[(position - 1) % len(methods)],
             content=content
@@ -129,7 +121,7 @@ def _add_history(session, customer, now, offsets):
             result=_result(customer.stage) if latest else (FollowupResult.INTERESTED if anchor and position == 1 else FollowupResult.FOLLOW_UP_NEEDED),
             next_plan="按约定日期回访并更新状态" if latest else ("整理需求清单" if anchor and position == 1 else "核对方案与参与人员"),
             next_followup_at=customer.next_followup_at if latest else (now - timedelta(days=days - 2)).date(),
-            stage_after=customer.stage if latest else (CustomerStage.INITIAL_CONTACT if anchor and position == 1 else CustomerStage.REQUIREMENTS),
+            stage_after=(customer.stage if latest else (CustomerStage.INITIAL_CONTACT if anchor and position == 1 else CustomerStage.REQUIREMENTS)).value,
         ))
 
 
@@ -143,17 +135,32 @@ def _new_specs(rng):
     return list(zip(kinds, stages))
 
 
+def _seed_business_fields(session, customer, number, now):
+    customer.created_at = datetime.combine(customer.start_date, time.min)
+    customer.high_priority_tags = [list(HighPriorityTag)[number % 4].value] if customer.priority == Priority.HIGH else []
+    if customer.priority == Priority.HIGH and number % 5 == 0:
+        customer.high_priority_tags = list(dict.fromkeys([*customer.high_priority_tags, HighPriorityTag.CUSTOM.value]))
+        customer.high_priority_note = "重点项目，需按周同步进展。"
+    if customer.stage == CustomerStage.DELIVERY:
+        customer.delivery_status = DeliveryStatus.COMPLETE if number % 2 else DeliveryStatus.IN_PROGRESS
+    if customer.stage in SIGNED_STAGES or customer.stage == CustomerStage.ON_HOLD and (number == 9 or number % 4 == 0):
+        customer.signed_at = now - timedelta(days=number % 50 + 7)
+        if customer.estimated_amount is not None:
+            customer.contract_amount = customer.estimated_amount if number % 3 else None
+            balance = (customer.estimated_amount / 2).quantize(Decimal("0.01"))
+            customer.received_amount = balance
+            if balance:
+                session.add(CustomerPaymentLog(id=f"seed-payment-{number:03d}", customer_id=customer.customer_id,
+                                               owner_id=customer.owner_id, delta_amount=balance,
+                                               recorded_at=customer.signed_at + timedelta(days=3)))
+
+
 def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
     """Insert only missing fixture rows; retain existing user edits and history."""
     now = datetime.combine(base_date, time(4, 0))
-    departments = (
-        ("root", "公司", None), ("sales", "销售部", "root"),
-        ("operations", "市场部", "root"),
-        ("tech", "技术支持部", "root"),
-    )
-    for department_id, name, parent_id in departments:
+    for department_id, name in V2_DEPARTMENTS:
         if session.get(Department, department_id) is None:
-            session.add(Department(department_id=department_id, name=name, parent_id=parent_id))
+            session.add(Department(department_id=department_id, name=name))
             session.flush()
     for user_id, name, job_title, role, department_id in DEMO_USERS:
         if session.get(User, user_id) is None:
@@ -173,7 +180,7 @@ def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
             customer_id=customer_id, customer_name=name, customer_type=kind,
             contact_name=f"联系人{number:02d}（已脱敏）", contact_info=f"138****{number:04d}",
             start_date=base_date - timedelta(days=60 + number), owner_id=owner_id,
-            created_by_id="marketing" if number in {2, 4, 11, 12} else owner_id,
+            created_by_id=owner_id,
             department_id=owner.department_id, source_channel=channels[(number - 1) % len(channels)],
             stage=stage, priority=priority, estimated_amount=Decimal(amount) if amount else None,
             need_support=assignee is not None,
@@ -186,6 +193,7 @@ def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
             customer.collaborators.append(session.get(User, "sales_a"))
         session.add(customer)
         session.flush()
+        _seed_business_fields(session, customer, number, now)
         _add_history(session, customer, now, [40 + number, 15 + number % 3, last_days])
 
     rng = random.Random(RANDOM_SEED)
@@ -194,26 +202,22 @@ def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
     overdue_indices = set(rng.sample(active_indices, 18))  # four active overdue anchors + 18 = 22
     support_indices = set(rng.sample(active_indices, 15))  # five supported anchors + 15 = 20
     recent_indices = set(rng.sample(range(135), 15))       # 15 anchors + 15 = 30 recent logs
-    unassigned_indices = set([
-        index for index, (_, stage) in enumerate(specs)
-        if stage == CustomerStage.INITIAL_CONTACT and index not in support_indices
-    ][:5])
-    owners = cycle(("sales_a", "sales_b"))
+    owners = cycle(("sales_a", "sales_b", "sales_c", "sales_d"))
     names_by_type = {kind: iter(names) for kind, names in EXPANSION_NAMES.items()}
     for index, (kind, stage) in enumerate(specs):
         number = index + 16
-        name = next(names_by_type[kind])
-        unassigned = index in unassigned_indices
-        owner_id = "marketing" if unassigned else next(owners)
+        name_pool = {CustomerType.GOVERNMENT: CustomerType.BUSINESS, CustomerType.CHANNEL: CustomerType.AGENT}.get(kind, kind)
+        name = next(names_by_type[name_pool])
+        owner_id = next(owners)
         owner = session.get(User, owner_id)
-        amount_range = {CustomerType.AGENT: (1000, 8000), CustomerType.PROJECT: (3000, 25000), CustomerType.CONSUMER: (20, 500)}[kind]
+        amount_range = {CustomerType.AGENT: (1000, 8000), CustomerType.BUSINESS: (3000, 25000), CustomerType.CONSUMER: (20, 500)}[name_pool]
         amount = Decimal(rng.randint(*amount_range)) / 100
         last_days = rng.randint(1, 6) if index in recent_indices else rng.randint(8, 28)
         next_offset = -rng.randint(1, 12) if index in overdue_indices else rng.randint(0, 25)
         # Inactive opportunities may retain an old plan, but are never classified overdue.
         if stage in TERMINAL_STAGES:
             next_offset = -rng.randint(1, 20)
-        assignee = "presales" if index in support_indices else None
+        assignee = "generalist" if index in support_indices else None
         history_count = 4 if index < 90 else 3
         offsets = sorted(rng.sample(range(max(last_days + 1, 15), 61), history_count - 1), reverse=True) + [last_days]
         channel = channels[rng.randrange(len(channels))]
@@ -225,19 +229,20 @@ def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
             customer_id=customer_id, customer_name=name,
             customer_type=kind, contact_name=f"测试联系人{number:03d}（虚构）",
             contact_info=f"199****{number:04d}", start_date=base_date - timedelta(days=offsets[0]),
-            owner_id=owner_id, created_by_id="marketing" if unassigned or index % 11 == 0 else owner_id,
+            owner_id=owner_id, created_by_id=owner_id,
             department_id=owner.department_id, source_channel=channel,
-            stage=stage, priority=chosen_priority, estimated_amount=None if unassigned else amount,
+            stage=stage, priority=chosen_priority, estimated_amount=amount,
             need_support=assignee is not None,
             support_detail="虚构技术支持需求：核对测试环境与演示方案。" if assignee else None,
             support_assignee_id=assignee, last_followup_at=now - timedelta(days=last_days),
             next_followup_at=base_date + timedelta(days=next_offset), remark="固定种子生成的虚构演示资料，禁止用于真实联系。",
         )
-        if not unassigned and index % 9 == 0:
+        if index % 9 == 0:
             peer_id = "sales_b" if owner_id == "sales_a" else "sales_a"
             customer.collaborators.append(session.get(User, peer_id))
         session.add(customer)
         session.flush()
+        _seed_business_fields(session, customer, number, now)
         _add_history(session, customer, now, offsets)
 
     # Stable IDs preserve the original four audit anchors and make reset reproducible.
@@ -257,9 +262,7 @@ def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
             source = "ai_skill" if action == "add_followup" else "web"
             target_id = f"cust-{16 + (index * 7) % 135:03d}"
             owner_id = session.get(Customer, target_id).owner_id
-            if action == "update_assignment" and owner_id == "marketing":
-                target_id, owner_id = "cust-001", "sales_a"
-            actor_id = owner_id if action == "create_customer" or (action == "add_followup" and owner_id != "marketing") else "ceo"
+            actor_id = owner_id if action in {"create_customer", "add_followup"} else "ceo"
         target = session.get(Customer, target_id)
         actor = session.get(User, actor_id)
         changes = {

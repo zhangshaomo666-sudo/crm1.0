@@ -24,7 +24,7 @@ def followup_payload(**overrides):
 
 def customer_payload(**overrides):
     data = {
-        "customer_name": "审计用客户", "customer_type": "项目",
+        "customer_name": "审计用客户", "customer_type": "B端",
         "contact_name": "审计联系人", "contact_info": "138****0123", "source_channel": "推荐",
     }
     data.update(overrides)
@@ -45,10 +45,8 @@ def test_audit_seed_contains_both_sources_without_replacing_history(db):
     assert db.get(AuditLog, first.id).created_at == previous_time
 
 
-@pytest.mark.parametrize("user_id", ["chairman", "ceo", "sysadmin"])
-def test_audit_authorized_roles_can_read_paginated_records(client, auth, user_id, request):
-    if user_id == "chairman":
-        request.getfixturevalue("legacy_chairman")
+@pytest.mark.parametrize("user_id", ["guo", "ceo"])
+def test_audit_authorized_roles_can_read_paginated_records(client, auth, user_id):
     response = client.get("/api/audit-logs?limit=2&offset=1", headers=auth(user_id))
     assert response.status_code == 200, response.text
     body = response.json()
@@ -60,7 +58,7 @@ def test_audit_authorized_roles_can_read_paginated_records(client, auth, user_id
     assert client.get("/api/me", headers=auth(user_id)).json()["permissions"]["can_view_audit_logs"] is True
 
 
-@pytest.mark.parametrize("user_id", ["sales_director", "sales_a", "sales_b", "presales", "marketing"])
+@pytest.mark.parametrize("user_id", ["sales_a", "sales_b", "sales_c", "sales_d", "generalist"])
 def test_other_roles_cannot_read_audit_records(client, db, auth, user_id):
     response = client.get("/api/audit-logs", headers=auth(user_id))
     assert response.status_code == 403
@@ -71,12 +69,12 @@ def test_other_roles_cannot_read_audit_records(client, db, auth, user_id):
 
 def test_audit_requires_identity_and_filters_source(client, db, auth):
     assert client.get("/api/audit-logs").status_code == 401
-    response = client.get("/api/audit-logs?source=ai_skill&action=add_followup", headers=auth("sysadmin"))
+    response = client.get("/api/audit-logs?source=ai_skill&action=add_followup", headers=auth("guo"))
     assert response.status_code == 200
     assert response.json()["total"] == db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.source == "ai_skill", AuditLog.action == "add_followup"))
     assert all(row["source"] == "ai_skill" for row in response.json()["items"])
-    assert client.get("/api/audit-logs?source=unknown", headers=auth("sysadmin")).status_code == 422
-    assert client.get("/api/audit-logs?limit=0", headers=auth("sysadmin")).status_code == 422
+    assert client.get("/api/audit-logs?source=unknown", headers=auth("guo")).status_code == 422
+    assert client.get("/api/audit-logs?limit=0", headers=auth("guo")).status_code == 422
 
 
 def test_audit_operation_time_uses_inclusive_utc_boundaries_before_pagination(client, db, auth):
@@ -99,7 +97,7 @@ def test_audit_operation_time_uses_inclusive_utc_boundaries_before_pagination(cl
     assert response.status_code == 200, response.text
     assert response.json()["total"] == 2
     assert [row["id"] for row in response.json()["items"]] == [records[1].id]
-    response = client.get("/api/audit-logs", params=params | {"offset": 0}, headers=auth("sysadmin"))
+    response = client.get("/api/audit-logs", params=params | {"offset": 0}, headers=auth("guo"))
     assert response.status_code == 200
     assert [row["id"] for row in response.json()["items"]] == [records[2].id]
     assert client.get("/api/audit-logs", params=params, headers=auth("sales_a")).status_code == 403
@@ -137,13 +135,13 @@ def test_ai_followup_updates_master_and_records_source(client, db, auth):
     response = client.post(
         "/api/customers/cust-001/followups",
         headers={**auth("sales_a"), "X-Client-Source": "ai_skill"},
-        json=followup_payload(stage_after="方案报价", next_followup_at=next_date),
+        json=followup_payload(stage_after="解决方案", next_followup_at=next_date),
     )
     assert response.status_code == 201, response.text
     assert response.json()["operator_id"] == "sales_a"
     db.refresh(customer)
     assert customer.last_followup_at > before_time
-    assert customer.stage.value == "方案报价"
+    assert customer.stage.value == "解决方案"
     assert customer.next_followup_at.isoformat() == next_date
     entry = db.scalar(select(AuditLog).where(AuditLog.id.not_like("audit-demo-%")))
     assert entry is not None and entry.source == "ai_skill"
@@ -151,11 +149,11 @@ def test_ai_followup_updates_master_and_records_source(client, db, auth):
 
 
 @pytest.mark.parametrize("user_id,customer_id,code", [
-    ("presales", "cust-001", 403),
+    ("generalist", "cust-001", 404),
     ("sales_a", "cust-002", 403),
-    ("marketing", "cust-002", 403),
-    ("sysadmin", "cust-001", 403),
-    ("sales_a", "cust-004", 404),
+    ("sales_c", "cust-002", 403),
+    ("sysadmin", "cust-001", 401),
+    ("sales_a", "cust-004", 403),
 ])
 def test_ai_disallowed_writes_leave_business_and_audit_unchanged(client, db, auth, user_id, customer_id, code):
     before = count(db, AuditLog), count(db, FollowupLog)
@@ -168,11 +166,11 @@ def test_ai_disallowed_writes_leave_business_and_audit_unchanged(client, db, aut
     assert (count(db, AuditLog), count(db, FollowupLog)) == before
 
 
-def test_presales_web_feedback_remains_allowed(client, db, auth):
-    response = client.post("/api/customers/cust-001/followups", headers=auth("presales"), json=followup_payload())
+def test_generalist_web_feedback_is_audited(client, db, auth):
+    response = client.post("/api/customers/cust-005/followups", headers=auth("generalist"), json=followup_payload())
     assert response.status_code == 201
     row = db.scalar(select(AuditLog).where(AuditLog.id.not_like("audit-demo-%")))
-    assert row.source == "web" and row.actor_id == "presales"
+    assert row.source == "web" and row.actor_id == "generalist"
 
 
 @pytest.mark.parametrize("field,value", [

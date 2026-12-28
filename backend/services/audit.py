@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from backend.core.clock import normalize_utc
 from backend.core.errors import ForbiddenError, ValidationError
 from backend.core.rbac import can_view_audit_logs
-from backend.models import AuditLog, Customer, Role, User
+from backend.models import AuditLog, Customer, User
 
 
 FIELD_LABELS = {
@@ -21,6 +21,9 @@ FIELD_LABELS = {
     "need_support": "需要支持", "support_detail": "支持事项", "support_assignee_id": "支持人员",
     "next_followup_at": "下次跟进日期", "remark": "备注", "owner_id": "负责人",
     "collaborator_ids": "协作人",
+    "high_priority_tags": "高优标签", "high_priority_note": "高优备注",
+    "contract_amount": "签约金额", "received_amount": "已回款金额", "signed_at": "首次签约时间",
+    "delivery_status": "交付状态", "last_followup_at": "最近跟进时间",
 }
 
 
@@ -100,10 +103,6 @@ def serialize_audit(record: AuditLog, actor: User) -> dict:
             changes = []
     except (ValueError, TypeError):
         changes = []
-    if actor.role == Role.SYSTEM_ADMIN:
-        changes = [dict(change, old="权限受限", new="权限受限")
-                   if change.get("field") in {"estimated_amount", "contact_info", "contact_name", "remark", "support_detail"}
-                   else change for change in changes if isinstance(change, dict)]
     result["changes"] = changes
     result["changes_json"] = json.dumps(changes, ensure_ascii=False)
     return result

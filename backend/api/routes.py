@@ -10,11 +10,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from backend.api.dependencies import ClientSource, CurrentUser, CustomerWriter, DbSession, DemoUserId, resolve_user
 from backend.models import AuditLog, Customer, Department, FollowupLog, User
 from backend.core.clock import utc_now
+from backend.core.migrate_v2 import V2_DEPARTMENTS
 from backend.core.rbac import can_assign_customer, can_create_customer, can_view_amount, can_view_audit_logs
 from backend.schemas import (
     CurrentUserRead, CustomerCreate, CustomerFilters, CustomerUpdate, FollowupCreate, UserRead,
 )
-from backend.schemas.customer import CustomerListQuery
+from backend.schemas.customer import CustomerListQuery, GrowthQuery
 from backend.schemas.assignment import CustomerAssignment
 from backend.services import (
     add_followup,
@@ -27,6 +28,7 @@ from backend.services import (
 from backend.services.audit import list_audit_logs
 from backend.services.customer_admin import check_duplicates, update_assignment
 from backend.services.exports import audit_export_rows, csv_chunks, customer_export_rows
+from backend.services.dashboard import get_growth_trends
 
 
 router = APIRouter(prefix="/api")
@@ -61,7 +63,9 @@ def demo_users(request: Request, session: DbSession, source: ClientSource = "web
 @router.get("/departments", tags=["组织"])
 def departments(session: DbSession, actor: CurrentUser):
     return [{"department_id": row.department_id, "name": row.name, "parent_id": row.parent_id}
-            for row in session.scalars(select(Department).order_by(Department.department_id))]
+            for row in session.scalars(select(Department)
+                                       .where(Department.department_id.in_([key for key, _ in V2_DEPARTMENTS]))
+                                       .order_by(Department.department_id))]
 
 
 @router.get("/me", response_model=CurrentUserRead, tags=["演示身份"])
@@ -146,6 +150,11 @@ def dashboard_summary(
     filters: Annotated[CustomerFilters, Query()],
 ):
     return get_dashboard_summary(session, actor, filters)
+
+
+@router.get("/dashboard/growth-trends", tags=["看板"])
+def growth_trends(session: DbSession, actor: CurrentUser, filters: Annotated[GrowthQuery, Query()]):
+    return get_growth_trends(session, actor, filters.granularity, filters, period=filters.period)
 
 
 @router.get("/audit-logs", tags=["审计"])

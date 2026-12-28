@@ -2,9 +2,10 @@ async (page) => {
   const check = (value, message) => { if (!value) throw new Error(message) }
   await page.setViewportSize({ width: 1440, height: 1000 })
   const account = page.getByRole('combobox', { name: '账号', exact: true })
-  const response = await page.request.get(new URL('/api/dashboard/summary', page.url()).href, { headers: { 'X-User-Id': 'sales_a' } })
+  const response = await page.request.get(new URL('/api/dashboard/summary?board=opportunity', page.url()).href, { headers: { 'X-User-Id': 'sales_a' } })
   const expected = await response.json()
-  const pattern = '**/api/dashboard/summary'
+  const pattern = '**/api/dashboard/summary*'
+  await page.reload()
   let signalHeld, releaseHeld, signalFinished, held = false
   const started = new Promise(resolve => { signalHeld = resolve })
   const release = new Promise(resolve => { releaseHeld = resolve })
@@ -24,7 +25,7 @@ async (page) => {
     await account.selectOption('sales_a')
     await page.route(pattern, handler)
     await account.selectOption('ceo')
-    await started
+    await Promise.race([started, new Promise((_, reject) => setTimeout(() => reject(Error('CEO request did not start')), 10000))])
     await account.selectOption('sales_a')
     const immediate = await page.locator('.kpi-number').first().textContent()
     check(immediate.trim() === '—位' || immediate.trim() === `${expected.total_customers}位`, 'Previous account count cleared immediately')

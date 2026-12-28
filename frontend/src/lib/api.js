@@ -30,7 +30,9 @@ function errorMessage(payload, status, path) {
 function queryString(filters = {}) {
   const parameters = new URLSearchParams()
   Object.entries(filters).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '') {
+    if (Array.isArray(value)) {
+      value.forEach(item => parameters.append(key, item))
+    } else if (value !== undefined && value !== null && value !== '') {
       parameters.set(key, String(value))
     }
   })
@@ -106,6 +108,7 @@ export function createApi(getUserId) {
       const { limit, offset, ...criteria } = filters
       return request(`/api/dashboard/summary${queryString(criteria)}`, { signal })
     },
+    growth: (filters = {}, signal) => request(`/api/dashboard/growth-trends${queryString(filters)}`, { signal }),
     detail: (id, signal) => request(`/api/customers/${encodeURIComponent(id)}`, { signal }),
     createCustomer: (payload, signal) => request('/api/customers', { method: 'POST', body: payload, signal }),
     updateCustomer: (id, payload, signal) => request(`/api/customers/${encodeURIComponent(id)}`, {
