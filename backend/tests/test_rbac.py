@@ -47,7 +47,7 @@ def test_seed_covers_roles_categories_and_is_idempotent(db):
     customers = _all_customers(db)
     assert {user.role for user in users} == set(Role)
     assert len(users) == 7 and len(customers) == 150
-    assert {customer.customer_type.value for customer in customers} == {"代理商", "B端", "G端", "渠道", "C端"}
+    assert {customer.customer_type for customer in customers} == {"代理商", "B端", "G端", "渠道", "C端"}
     assert db.scalar(select(func.count()).select_from(FollowupLog)) >= 30
     counts_before = tuple(
         db.scalar(select(func.count()).select_from(model))
@@ -250,17 +250,18 @@ def test_future_followup_is_rejected_without_inserting_history(client, db, auth)
 
 
 def test_overdue_filter_excludes_terminal_customers(client, db, auth):
-    today = datetime.now(timezone.utc).date()
+    from backend.core.clock import business_today
+    today = business_today()
     customers = _all_customers(db)
     terminal = {"FDE交付", "搁置"}
     expected = {
         customer.customer_id for customer in customers
         if customer.next_followup_at is not None
         and customer.next_followup_at < today
-        and customer.stage.value not in terminal
+        and customer.stage not in terminal
     }
     assert expected
-    assert any(customer.stage.value in terminal and customer.next_followup_at < today for customer in customers if customer.next_followup_at)
+    assert any(customer.stage in terminal and customer.next_followup_at < today for customer in customers if customer.next_followup_at)
     assert _ids(client.get("/api/customers", params={"overdue": True, "limit": 200}, headers=auth("ceo"))) == expected
 
 

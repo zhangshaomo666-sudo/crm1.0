@@ -6,8 +6,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core.errors import ForbiddenError, ValidationError
-from backend.core.rbac import can_assign_customer, can_view_amount, require_customer, visible_customers_statement
-from backend.models import Customer, Role, User
+from backend.core.product_config import get_product
+from backend.core.rbac import (can_assign_customer, can_create_customer, department_ids, field_mode, permitted,
+                               require_customer, require_visible_after_write, restrict_department,
+                               role_policy, visible_customers_statement)
+from backend.models import Customer, User
 from backend.schemas.assignment import CustomerAssignment
 from backend.services.audit import field_changes, record_audit, validate_source
 from backend.services.customers import get_customer_detail
@@ -46,13 +49,14 @@ def check_duplicates(session: Session, actor: User, *, name=None, phone=None, ex
         if not fields:
             continue
         visible = customer.customer_id in visible_ids
-        if not visible or (fields == ["phone"] and not can_view_amount(actor, customer)):
+        plain_contact = field_mode(actor, "contact", customer) == "plain"
+        if not visible or (fields == ["phone"] and not plain_contact):
             hidden = True
             continue
         safe = serialize_customer(actor, customer)
         matches.append({"id": customer.customer_id, "name": customer.customer_name,
                         "phone": safe.get("contact_info"), "owner_name": customer.owner.name,
-                        "stage": customer.stage, "match_fields": fields if can_view_amount(actor, customer) else ["name"]})
+                        "stage": customer.stage, "match_fields": fields if plain_contact else ["name"]})
     return {"items": matches, "has_hidden_match": hidden,
             "message": "检测到疑似同名/同号客户，位于其他权限范围，建议联系主管确认" if hidden else ""}
 
@@ -65,16 +69,20 @@ def update_assignment(session: Session, actor: User, customer_id: str, payload: 
         raise ForbiddenError("当前角色无负责人或协作人配置权限")
     reserve_customer_write(session, actor)
     customer = require_customer(session, actor, customer_id)
+    if payload.collaborator_ids is not None and not get_product(session).features.enable_collaborators:
+        raise ForbiddenError("协作人功能已关闭")
 
     def valid_user(user_id: str) -> User:
         user = session.get(User, user_id)
-        if user is None or not user.is_active or user.role not in {Role.AI_EXPERT, Role.AI_GENERALIST, Role.COMPANY_LEADER}:
+        if user is None or not permitted(user, "read"):
             raise ValidationError("负责人和协作人必须为启用的业务账号")
+        if restrict_department(actor, role_policy(actor)) and user.department_id not in department_ids(actor):
+            raise ForbiddenError("不能分派给权限范围外的部门")
         return user
 
     new_owner = valid_user(payload.owner_id) if payload.owner_id is not None else customer.owner
-    if new_owner.role == Role.AI_GENERALIST:
-        raise ValidationError("AI 综合专家可参与协作，负责人须为总负责人或 AI 专家")
+    if not can_create_customer(new_owner):
+        raise ValidationError("该账号的角色只能参与协作，不能作为负责人")
     new_collaborators = [valid_user(value) for value in payload.collaborator_ids] if payload.collaborator_ids is not None else list(customer.collaborators)
     if new_owner.user_id in {value.user_id for value in new_collaborators}:
         raise ValidationError("负责人无需重复加入协作人")
@@ -88,6 +96,7 @@ def update_assignment(session: Session, actor: User, customer_id: str, payload: 
         customer.owner_id = new_owner.user_id
         customer.department_id = new_owner.department_id
         customer.collaborators = new_collaborators
+        require_visible_after_write(session, actor, customer)
         record_audit(session, actor, source=source, action="update_assignment", customer=customer,
                      summary="配置负责人及协作人" if differences else "配置负责人及协作人（未变更）", changes=differences)
         session.commit()

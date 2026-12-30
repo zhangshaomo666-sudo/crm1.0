@@ -2,7 +2,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend.models import CustomerStage, FollowupMethod, FollowupResult
+from backend.models import FollowupMethod, FollowupResult
 
 
 class FollowupCreate(BaseModel):
@@ -15,7 +15,7 @@ class FollowupCreate(BaseModel):
     result: FollowupResult
     next_plan: str | None = Field(default=None, max_length=500)
     next_followup_at: date | None = None
-    stage_after: CustomerStage | None = None
+    stage_after: str | None = Field(default=None, max_length=100)
 
     @model_validator(mode="after")
     def one_timestamp(self):

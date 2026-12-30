@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy.orm import Session
 
-from backend.core.clock import utc_now, utc_today
+from backend.core.clock import business_range_utc, business_today, utc_now
 from backend.core.errors import ValidationError
-from backend.models import CustomerStage, CustomerType, Priority, User
+from backend.models import User
 from backend.schemas import CustomerFilters
 from backend.services.customers import list_customers
 from backend.services.dashboard import get_dashboard_summary
@@ -22,8 +22,8 @@ def list_recent_customers(
     session: Session,
     actor: User,
     days: int = 7,
-    customer_type: CustomerType | None = None,
-    priority: Priority | None = None,
+    customer_type: str | None = None,
+    priority: str | None = None,
     limit: int = 15,
     offset: int = 0,
 ) -> dict:
@@ -45,7 +45,7 @@ def search_customers(
     session: Session,
     actor: User,
     keyword: str | None = None,
-    stage: CustomerStage | None = None,
+    stage: str | None = None,
     owner_name: str | None = None,
     need_support: bool | None = None,
     limit: int = 15,
@@ -73,7 +73,7 @@ def get_overdue_followups(
         session, actor,
         CustomerFilters(
             overdue=True,
-            next_followup_on_or_before=utc_today() - timedelta(days=days_overdue),
+            next_followup_on_or_before=business_today() - timedelta(days=days_overdue),
         ),
         offset, limit,
     )
@@ -91,9 +91,10 @@ def get_pipeline_summary(
     if date_range is not None:
         if date_range.start > date_range.end:
             raise ValidationError("date_range.start 不能晚于 end")
+        start_utc, end_utc = business_range_utc(date_range.start, date_range.end)
         filters = CustomerFilters(
-            last_followup_from=datetime.combine(date_range.start, time.min),
-            last_followup_to=datetime.combine(date_range.end, time.max),
+            last_followup_from=start_utc,
+            last_followup_to=end_utc,
         )
     summary = get_dashboard_summary(session, actor, filters)
     result = {
@@ -106,7 +107,8 @@ def get_pipeline_summary(
         ),
         "date_basis": "last_followup_at",
     }
-    for field in ("estimated_amount_total", "closed_amount_total"):
+    for field in ("estimated_amount_total", "closed_amount_total", "received_amount_total", "pending_amount_total",
+                  "collection_rate", "won_count", "lost_count"):
         if field in summary:
             result[field] = summary[field]
     return result

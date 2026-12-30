@@ -4,7 +4,7 @@ import Icon from './Icon.vue'
 import { displayName, formatDateTime } from '../lib/format'
 import { saveDownload } from '../lib/api'
 
-const props = defineProps({ api: { type: Object, required: true }, identity: { type: String, required: true } })
+const props = defineProps({ api: { type: Object, required: true }, identity: { type: String, required: true }, canExport: Boolean })
 const source = ref(''), action = ref(''), keyword = ref(''), search = ref('')
 const offset = ref(0), limit = ref(20), rows = ref([]), total = ref(0)
 const loading = ref(false), downloading = ref(false), error = ref(''), exportError = ref('')
@@ -13,7 +13,11 @@ const page = computed(() => Math.floor(offset.value / limit.value) + 1)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / limit.value)))
 const filters = computed(() => ({ source: source.value, action: action.value, keyword: search.value }))
 const hasFilters = computed(() => Boolean(source.value || action.value || keyword.value || offset.value || limit.value !== 20))
-const actionLabels = { create_customer: '新建客户', update_customer: '编辑客户', add_followup: '新增跟进', change_assignment: '变更分配', update_assignment: '变更分配' }
+const actionLabels = {
+  create_customer: '新建客户', update_customer: '编辑客户', add_followup: '新增跟进',
+  change_assignment: '变更分配', update_assignment: '变更分配',
+  toggle_dict_item: '字典启停', migrate_dict_item: '字典迁移',
+}
 
 function changes(row) {
   if (Array.isArray(row.changes)) return row.changes
@@ -71,7 +75,7 @@ onBeforeUnmount(() => { ++version; controller?.abort(); downloadController?.abor
         <div class="select-wrap"><select v-model="source" aria-label="审计来源"><option value="">全部来源</option><option value="ai_skill">AI 助理</option><option value="web">Web 端</option></select><Icon name="chevron-down" :size="14"/></div>
         <div class="select-wrap"><select v-model="action" aria-label="审计操作"><option value="">全部操作</option><option v-for="(name, value) in actionLabels" :key="value" :value="value">{{ name }}</option></select><Icon name="chevron-down" :size="14"/></div>
         <button :class="['btn', 'reset-button', { active: hasFilters }]" :disabled="!hasFilters" @click="resetFilters">重置筛选</button>
-        <button class="btn btn-secondary" :disabled="loading || downloading" @click="exportCsv"><Icon :name="downloading ? 'refresh' : 'file'" :size="16"/>{{ downloading ? '导出中…' : '导出 CSV' }}</button>
+        <button v-if="canExport" class="btn btn-secondary" :disabled="loading || downloading" @click="exportCsv"><Icon :name="downloading ? 'refresh' : 'file'" :size="16"/>{{ downloading ? '导出中…' : '导出 CSV' }}</button>
         <button class="icon-button refresh-button" aria-label="刷新审计日志" :disabled="loading" @click="refresh"><Icon name="refresh" :size="17" :class="{ spinning: loading }"/></button>
       </div>
     </header>

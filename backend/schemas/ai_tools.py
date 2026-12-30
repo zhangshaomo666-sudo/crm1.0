@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend.models import CustomerStage, CustomerType, FollowupMethod, FollowupResult, Priority
+from backend.models import FollowupMethod, FollowupResult
 from backend.schemas.customer_write import CustomerCreate, CustomerUpdate
 
 
@@ -35,13 +35,13 @@ class PageInput(ToolInput):
 
 class RecentInput(PageInput):
     days: int = Field(default=7, ge=1, le=3650)
-    customer_type: CustomerType | None = None
-    priority: Priority | None = None
+    customer_type: str | None = None
+    priority: str | None = None
 
 
 class SearchInput(PageInput):
     keyword: str | None = Field(default=None, max_length=200)
-    stage: CustomerStage | None = None
+    stage: str | None = None
     owner_name: str | None = Field(default=None, max_length=100)
     need_support: bool | None = None
 
@@ -72,7 +72,7 @@ class AddFollowupInput(DetailInput):
     content: str = Field(min_length=1, max_length=10000)
     followup_method: FollowupMethod
     result: FollowupResult
-    stage_after: CustomerStage | None = None
+    stage_after: str | None = None
     next_followup_at: date | None = None
     followup_at: datetime | None = None
 

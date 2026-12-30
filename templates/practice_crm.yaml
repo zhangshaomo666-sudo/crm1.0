@@ -1,0 +1,114 @@
+# CRM v3 通用 B2B模板。只描述业务配置，部署与账号凭据由独立配置管理。
+# code 为稳定标识。重命名 name 会平滑迁移现有记录；删除仍被使用的阶段要提供 --stage-map。
+template_code: general_b2b
+template_name: 通用 B2B
+version: "3.0"
+branding:
+  app_title: 通用客户管理系统  # 浏览器标题及顶栏
+  company_name: TsingWin            # 品牌名称
+  logo_path: /brand/tsingwin-logo.png     # 前端内置品牌图，也可使用前端 public 下其他同源图片
+  entity_label: 客户                # 主列表、表单等业务称呼
+  currency_symbol: "¥"              # 币种展示符号
+  amount_unit: 万元                   # 界面显示单位
+  display_amount_multiplier: 1  # 旧库及 API 数值以万元计。显示为元时乘 10000，表单保存时除回
+features:
+  enable_department_isolation: true   # 部门隔离作用于非 company_wide 角色，含下级部门
+  enable_payment_tracking: true    # 已回款、待回款及回款率
+  enable_high_priority_tags: true  # 高优多选与自定义备注
+  enable_sub_statuses: false   # 还需对应板块启用并配置子状态
+  enable_collaborators: true       # 协作关系可见与可配置
+  enable_export: false         # 同时控制导出入口及 HTTP 服务端权限
+rules:
+  default_sort: last_followup_desc # last_followup_desc 或 created_desc，均以客户 ID 倒序打破平局
+  allow_multi_select_filters: true # 多值支持逗号、重复参数
+  payment:
+    count_paused_in_won_amount: false # true 时已签后搁置加入成交、回款口径
+    fallback_to_estimated_amount: true # 签约金额留空时使用预计金额
+    pending_floor_zero: true       # 逐客户截零，超额回款不抵消其他客户的欠款
+  high_priority_linkage:
+    priority_code: high            # 只有该优先级允许保存标签和备注，降级自动清空
+    custom_tag_code: custom        # 选中该标签才可写自定义备注
+    allow_custom_note: true
+dashboard:
+  stage_chart: horizontal_bar      # 同一零点左对齐的横向柱状图
+  trend_granularities: [week, month, quarter, year] # 支持周、月、季、年，保留 v2 的年度入口
+  show_collection_rate: true       # 已回款金额 / 成交金额，分母为零时不显示
+  kpis:                            # 按列表顺序展示，关闭回款时自动省略后两项
+    - {metric: estimated_amount_total, label: 预计成交金额}
+    - {metric: closed_amount_total, label: 已成交金额}
+    - {metric: received_amount_total, label: 已回款金额}
+    - {metric: pending_amount_total, label: 待回款金额}
+ai_redlines:                       # 只能为 true。模板不能改变身份校验或开放分派、删除
+  forbid_assign_owner: true
+  forbid_physical_delete: true
+  require_switch_token: true
+
+# 板块按 sort_order 排列；每阶段须在且只在一个板块中。
+pools:
+  - {"enable_sub_status":false,"code":"opportunity","name":"商机推进中","sort_order":10,"stage_codes":["initial","requirements","proposal","negotiation"]}
+  - {"enable_sub_status":false,"code":"delivery","name":"已成交客户池","sort_order":20,"stage_codes":["signed"]}
+  - {"enable_sub_status":false,"code":"on_hold","name":"归档客户池","sort_order":30,"stage_codes":["paused","lost"]}
+
+# is_default 指定建档默认阶段；is_won/is_paused/is_lost 互斥，控制成交、搁置、流失的统计。
+# auto_record_signed_at 首次进入时记录签约时间；overdue_exempt 排除此阶段的逾期提醒。
+# sub_statuses 内须有一个 is_default；关闭设置时保留存量值，隐藏并禁写。
+stages:
+  - {"code":"initial","name":"初次接触","sort_order":10,"is_default":true}
+  - {"code":"requirements","name":"需求沟通","sort_order":20}
+  - {"code":"proposal","name":"解决方案","sort_order":30}
+  - {"code":"negotiation","name":"谈判跟进","sort_order":40}
+  - {"code":"signed","name":"已成交","sort_order":50,"is_won":true,"auto_record_signed_at":true,"overdue_exempt":true}
+  - {"code":"paused","name":"搁置","sort_order":60,"is_paused":true}
+  - {"code":"lost","name":"已流失","sort_order":70,"is_lost":true}
+
+# 字典项以 code 标识；enabled 默认为 true。部门 parent_code 可设为父部门 code（不能成环）。
+dicts:
+  department:
+    - {"code":"root","name":"总裁办","sort_order":10}
+    - {"code":"operations","name":"市场部","sort_order":20}
+    - {"code":"sales","name":"销售部","sort_order":30}
+  customer_type:
+    - {"code":"agent","name":"代理商","sort_order":10}
+    - {"code":"business","name":"B端","sort_order":20}
+    - {"code":"government","name":"G端","sort_order":30}
+    - {"code":"channel","name":"渠道","sort_order":40}
+    - {"code":"consumer","name":"C端","sort_order":50}
+  priority:
+    - {"code":"high","name":"高","sort_order":10}
+    - {"code":"medium","name":"中","sort_order":20}
+    - {"code":"low","name":"低","sort_order":30}
+  high_priority_tag:
+    - {"code":"fast","name":"快速成交","sort_order":10}
+    - {"code":"major","name":"金额重大","sort_order":20}
+    - {"code":"showcase","name":"行业示范","sort_order":30}
+    - {"code":"special","name":"特殊重点","sort_order":40}
+    - {"code":"custom","name":"自定义","sort_order":50}
+  source_channel:
+    - {"code":"phone","name":"电话","sort_order":10}
+    - {"code":"wechat","name":"微信","sort_order":20}
+    - {"code":"email","name":"邮件","sort_order":30}
+    - {"code":"visit","name":"拜访","sort_order":40}
+    - {"code":"meeting","name":"线上会议","sort_order":50}
+    - {"code":"exhibit","name":"展会","sort_order":60}
+    - {"code":"referral","name":"推荐","sort_order":70}
+    - {"code":"official","name":"官方","sort_order":80}
+    - {"code":"resource","name":"资源","sort_order":90}
+    - {"code":"other","name":"其他","sort_order":100}
+
+# 权限动作按需声明。row_scope: all 全量、department 部门、owner_or_collab 归属/协作、
+# shared_masked 共享名录并以字段规则遮蔽、stage_gated 阶段门控（显式列出阶段代码）。
+# company_wide 可在开启部门隔离时保留跨部门访问。include_paused_if_won 允许签约后搁置。
+# 字段组 contact/finance/notes: plain 明文、masked 固定打码、hidden 省略字段。
+# 常用动作：read/create/update/update_own/followup_write/followup_write_own/sub_status_update/
+# assign_web/audit_logs_read/export/support_assignee。审计导出同时需要 export 与审计权限。
+roles:
+  - {"code":"company_leader","name":"总经理","sort_order":10,"row_scope":"all","company_wide":true,"own_field_policy":{"contact":"plain","finance":"plain","notes":"plain"},"other_field_policy":{"contact":"plain","finance":"plain","notes":"plain"},"permissions":["read","create","update","followup_write","assign_web","audit_logs_read","export"]}
+  - {"code":"ai_generalist","name":"财务交付专员","sort_order":20,"row_scope":"stage_gated","company_wide":true,"visible_from_stages":["signed"],"include_paused_if_won":false,"own_field_policy":{"contact":"plain","finance":"plain","notes":"plain"},"other_field_policy":{"contact":"plain","finance":"plain","notes":"plain"},"permissions":["read","followup_write","support_assignee","export"]}
+  - {"code":"ai_expert","name":"销售专员","sort_order":30,"row_scope":"department","own_field_policy":{"contact":"plain","finance":"plain","notes":"plain"},"other_field_policy":{"contact":"hidden","finance":"hidden","notes":"hidden"},"permissions":["read","create","update_own","followup_write_own","export"]}
+
+# 自定义字段支持 text/number/date/boolean/select；select 需配置 options。
+# field_group: public 公开、contact 联系方式、finance 金额、notes 内部备注，跟随角色策略。
+# required 控制创建时是否必填，show_in_list 控制列表是否显示。例：
+#   - {code: tender_ref, name: 招标编号, type: text, field_group: notes, required: false, show_in_list: true}
+custom_fields:
+  - {code: tender_ref, name: 招标编号, type: text, field_group: notes, required: false, show_in_list: true}

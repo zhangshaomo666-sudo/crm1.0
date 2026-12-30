@@ -8,14 +8,16 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.api.dependencies import ClientSource, CurrentUser, CustomerWriter, DbSession, DemoUserId, resolve_user
-from backend.models import AuditLog, Customer, Department, FollowupLog, User
+from backend.models import AuditLog, Customer, FollowupLog, User
 from backend.core.clock import utc_now
-from backend.core.migrate_v2 import V2_DEPARTMENTS
-from backend.core.rbac import can_assign_customer, can_create_customer, can_view_amount, can_view_audit_logs
+from backend.core.product_config import get_product
+from backend.core.rbac import can_assign_customer, can_create_customer, can_view_amount, can_view_audit_logs, permitted
 from backend.schemas import (
     CurrentUserRead, CustomerCreate, CustomerFilters, CustomerUpdate, FollowupCreate, UserRead,
 )
 from backend.schemas.customer import CustomerListQuery, GrowthQuery
+from backend.schemas.dicts import DictMigrate, DictStatusChange
+from backend.schemas.user import DirectoryUserRead
 from backend.schemas.assignment import CustomerAssignment
 from backend.services import (
     add_followup,
@@ -29,6 +31,8 @@ from backend.services.audit import list_audit_logs
 from backend.services.customer_admin import check_duplicates, update_assignment
 from backend.services.exports import audit_export_rows, csv_chunks, customer_export_rows
 from backend.services.dashboard import get_growth_trends
+from backend.services.dict_governance import admin_dict_items, filter_options, migrate_dict_item, toggle_dict_item_status
+from backend.services.metadata import configuration, tool_schema
 
 
 router = APIRouter(prefix="/api")
@@ -51,21 +55,37 @@ def api_health(session: DbSession):
         return JSONResponse(status_code=503, content={"status": "unavailable", "database": {"status": "unavailable"}})
 
 
-@router.get("/users", response_model=list[UserRead], tags=["演示身份"])
-def demo_users(request: Request, session: DbSession, source: ClientSource = "web", user_id: DemoUserId = None):
+@router.get("/users", response_model=list[DirectoryUserRead], tags=["演示身份"])
+def demo_users(request: Request, session: DbSession, response: Response, source: ClientSource = "web", user_id: DemoUserId = None):
+    response.headers["Cache-Control"] = "no-store"
     if not request.app.state.settings.demo_auth_enabled:
         raise HTTPException(status_code=403, detail="演示身份切换器未开启")
     if source == "ai_skill":
         resolve_user(request, session, source, user_id)
-    return session.scalars(select(User).where(User.is_active.is_(True)).order_by(User.user_id)).all()
+    policies = {role.code: role for role in get_product(session).roles}
+    return [{**UserRead.model_validate(user).model_dump(),
+             "job_title": policies[user.role].name, "actions": policies[user.role].permissions}
+            for user in session.scalars(select(User).where(User.is_active.is_(True)).order_by(User.user_id))
+            if user.role in policies]
 
 
 @router.get("/departments", tags=["组织"])
-def departments(session: DbSession, actor: CurrentUser):
-    return [{"department_id": row.department_id, "name": row.name, "parent_id": row.parent_id}
-            for row in session.scalars(select(Department)
-                                       .where(Department.department_id.in_([key for key, _ in V2_DEPARTMENTS]))
-                                       .order_by(Department.department_id))]
+def departments(session: DbSession, actor: CurrentUser, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return [{"department_id": row.code, "name": row.name, "parent_id": row.parent_code}
+            for row in get_product(session).items("department")]
+
+
+@router.get("/meta/config", tags=["元数据"])
+def meta_config(session: DbSession, actor: CurrentUser, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return configuration(session, actor)
+
+
+@router.get("/meta/schema", tags=["元数据"])
+def meta_schema(session: DbSession, actor: CurrentUser, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return tool_schema(session, actor)
 
 
 @router.get("/me", response_model=CurrentUserRead, tags=["演示身份"])
@@ -81,10 +101,13 @@ def current_user(actor: CustomerWriter, session: DbSession, request: Request,
         if token_id:
             response.headers["X-Demo-Switch-Token-Id"] = token_id
     result = UserRead.model_validate(actor).model_dump()
+    if policy := next((role for role in get_product(session).roles if role.code == actor.role), None):
+        result["job_title"] = policy.name
     result["permissions"] = {
         "can_create_customer": can_create_customer(actor), "can_view_amount": can_view_amount(actor),
         "can_view_audit_logs": can_view_audit_logs(actor),
         "can_assign_customer": can_assign_customer(actor),
+        "can_export": get_product(session).features.enable_export and permitted(actor, "export"),
     }
     return result
 
@@ -94,7 +117,9 @@ def customers(
     session: DbSession,
     actor: CurrentUser,
     filters: Annotated[CustomerListQuery, Query()],
+    response: Response,
 ):
+    response.headers["Cache-Control"] = "no-store"
     return list_customers(session, actor, filters, filters.offset, filters.limit)
 
 
@@ -112,6 +137,40 @@ def duplicate_customers(session: DbSession, actor: CurrentUser,
                         phone: Annotated[str | None, Query(max_length=200)] = None,
                         exclude_id: Annotated[str | None, Query(max_length=36)] = None):
     return check_duplicates(session, actor, name=name, phone=phone, exclude_id=exclude_id)
+
+
+@router.get("/customers/filter-options", tags=["客户"])
+def customer_filter_options(session: DbSession, actor: CurrentUser, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return filter_options(session, actor)
+
+
+@router.get("/admin/dicts", tags=["字典治理"])
+def list_admin_dicts(session: DbSession, actor: CurrentUser, response: Response, source: ClientSource = "web"):
+    response.headers["Cache-Control"] = "no-store"
+    return admin_dict_items(session, actor, source=source)
+
+
+@router.patch("/admin/dicts/{dict_type}/{code}/status", tags=["字典治理"])
+def patch_dict_status(
+    dict_type: str,
+    code: str,
+    payload: DictStatusChange,
+    session: DbSession,
+    actor: CurrentUser,
+    source: ClientSource = "web",
+):
+    return toggle_dict_item_status(session, actor, dict_type, code, payload.enabled, source=source)
+
+
+@router.post("/admin/dicts/migrate", tags=["字典治理"])
+def post_dict_migrate(
+    payload: DictMigrate,
+    session: DbSession,
+    actor: CurrentUser,
+    source: ClientSource = "web",
+):
+    return migrate_dict_item(session, actor, payload.dict_type, payload.source_code, payload.target_code, source=source)
 
 
 @router.get("/customers/export", tags=["客户"])
@@ -148,12 +207,15 @@ def dashboard_summary(
     session: DbSession,
     actor: CurrentUser,
     filters: Annotated[CustomerFilters, Query()],
+    response: Response,
 ):
+    response.headers["Cache-Control"] = "no-store"
     return get_dashboard_summary(session, actor, filters)
 
 
 @router.get("/dashboard/growth-trends", tags=["看板"])
-def growth_trends(session: DbSession, actor: CurrentUser, filters: Annotated[GrowthQuery, Query()]):
+def growth_trends(session: DbSession, actor: CurrentUser, filters: Annotated[GrowthQuery, Query()], response: Response):
+    response.headers["Cache-Control"] = "no-store"
     return get_growth_trends(session, actor, filters.granularity, filters, period=filters.period)
 
 

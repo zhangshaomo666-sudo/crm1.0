@@ -2,16 +2,16 @@
 import Icon from './Icon.vue'
 import logo from '../assets/tsingwin-logo.png'
 
-defineProps({ mobileOpen: Boolean, auditOnly: Boolean })
+defineProps({ mobileOpen: Boolean, auditOnly: Boolean, branding: Object })
 defineEmits(['navigate'])
 </script>
 
 <template>
   <aside id="crm-sidebar" class="sidebar crm-sidebar" :class="{ 'mobile-open': mobileOpen }" aria-label="侧边栏">
-    <div class="sidebar-brand"><img :src="logo" alt="TsingWin" width="1121" height="222" /></div>
+    <div class="sidebar-brand"><img :src="branding?.logo_path || logo" :alt="branding?.company_name || 'TsingWin'" /></div>
     <nav class="sidebar-navigation" aria-label="主导航">
       <button type="button" class="sidebar-module" aria-current="page" @click="$emit('navigate', auditOnly ? 'audit' : 'customers')">
-        <Icon name="contact" :size="20" /> 客户管理
+        <Icon name="contact" :size="20" /> {{ branding?.entity_label || '客户' }}管理
       </button>
     </nav>
   </aside>
@@ -29,24 +29,24 @@ defineEmits(['navigate'])
 .sidebar-brand {
   display: flex;
   align-items: center;
-  padding: 0 20px;
+  padding: 0 18px;
   height: var(--topbar-height);
   border-bottom: 1px solid var(--border);
 }
-.sidebar-brand img { display: block; width: 164px; max-width: 100%; height: auto; }
-.sidebar-navigation { padding: 16px 12px; }
+.sidebar-brand img { display: block; width: auto; height: auto; max-width: 174px; max-height: 34px; object-fit: contain; }
+.sidebar-navigation { padding: 18px 12px; }
 .sidebar-module {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 42px;
-  padding: 8px 12px;
+  min-height: 40px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius);
   background: var(--brand);
   color: var(--surface);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   text-align: left;
 }

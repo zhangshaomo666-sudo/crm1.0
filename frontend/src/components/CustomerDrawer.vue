@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { STAGES, DELIVERY_STATUSES, FOLLOWUP_METHODS, FOLLOWUP_RESULTS, formatDateTime, formatDate, formatAmount, userName as formatUserName } from '../lib/format.js'
+import { FOLLOWUP_METHODS, FOLLOWUP_RESULTS, formatDateTime, formatDate, userName as formatUserName } from '../lib/format.js'
+import { dictionary, formatCustomFieldValue, money, stageOptions, stageStatuses, useProduct } from '../lib/product'
 import Icon from './Icon.vue'
 import CustomerForm from './CustomerForm.vue'
 import AssignmentEditor from './AssignmentEditor.vue'
@@ -26,7 +27,15 @@ const followup = reactive({ followup_method: '电话', content: '', result: '需
 const open = computed(() => true)
 const canEdit = computed(() => Boolean(props.customer?.permissions?.can_edit))
 const canFollowup = computed(() => Boolean(props.customer?.permissions?.can_followup))
-const annotationOnly = computed(() => props.actor?.role === 'ai_generalist')
+const product = useProduct()
+const stages = computed(() => stageOptions(product.value))
+const statuses = computed(() => stageStatuses(product.value, props.customer?.stage))
+const highPriorityName = computed(() => dictionary(product.value, 'priority')
+  .find(item => item.code === product.value?.rules.high_priority_linkage.priority_code)?.name)
+const canTrackPayments = computed(() => product.value.features.enable_payment_tracking)
+const amountUnit = computed(() => product.value.branding.amount_unit)
+const displayMoney = value => money(value, product.value)
+const annotationOnly = computed(() => !canEdit.value)
 const followupTitle = computed(() => annotationOnly.value ? '签约 / 交付跟进' : '新增跟进')
 const delivery = ref('')
 watch(() => props.customer?.delivery_status, value => { delivery.value = value || '' }, { immediate: true })
@@ -103,7 +112,7 @@ function submitFollowup() {
               <div class="customer-monogram">{{ customer.customer_name?.slice(0, 1) }}</div>
               <div class="identity-copy">
                 <h2 id="customer-drawer-title">{{ customer.customer_name }}</h2>
-                <div class="identity-tags"><span class="type-pill">{{ customer.customer_type }}</span><span class="stage-pill">{{ customer.stage }}</span><span class="priority-pill" :class="{ high: customer.priority === '高' }"><i></i>{{ customer.priority }}优先级</span></div>
+                <div class="identity-tags"><span class="type-pill">{{ customer.customer_type }}</span><span class="stage-pill">{{ customer.stage }}</span><span class="priority-pill" :class="{ high: customer.priority === highPriorityName }"><i></i>{{ customer.priority }}优先级</span></div>
               </div>
             </section>
 
@@ -122,24 +131,27 @@ function submitFollowup() {
                   <div><dt>负责人</dt><dd class="owner-value"><span class="tiny-avatar">{{ userName(customer.owner_id).slice(0, 1) }}</span>{{ userName(customer.owner_id) }}</dd></div>
                   <div><dt>获得渠道</dt><dd>{{ customer.source_channel || '--' }}</dd></div>
                   <div><dt>建档时间</dt><dd>{{ formatDateTime(customer.created_at) }}</dd></div>
-                  <div><dt>预计金额 <small>万元</small></dt><dd class="amount-value" :class="{ restricted: missingAmount }">{{ missingAmount ? '--' : formatAmount(customer.estimated_amount) }}</dd></div>
+                  <div><dt>预计金额 <small>{{ amountUnit }}</small></dt><dd class="amount-value" :class="{ restricted: missingAmount }">{{ displayMoney(customer.estimated_amount) }}</dd></div>
                   <template v-if="!missingAmount">
-                    <div><dt>签约金额 <small>万元</small></dt><dd>{{ formatAmount(customer.contract_amount) }}</dd></div>
-                    <div><dt>已回款金额 <small>万元</small></dt><dd>{{ formatAmount(customer.received_amount ?? 0) }}</dd></div>
+                    <div><dt>签约金额 <small>{{ amountUnit }}</small></dt><dd>{{ displayMoney(customer.contract_amount) }}</dd></div>
+                    <div v-if="canTrackPayments"><dt>已回款金额 <small>{{ amountUnit }}</small></dt><dd>{{ displayMoney(customer.received_amount ?? 0) }}</dd></div>
                     <div v-if="Object.hasOwn(customer, 'pending_amount')">
-                      <dt>待回款金额 <small>万元</small></dt><dd>{{ formatAmount(customer.pending_amount) }}</dd>
+                      <dt>待回款金额 <small>{{ amountUnit }}</small></dt><dd>{{ displayMoney(customer.pending_amount) }}</dd>
                     </div>
-                    <div v-if="customer.signed_at"><dt>签约时间</dt><dd>{{ formatDateTime(customer.signed_at) }}</dd></div>
+                    <div v-if="customer.signed_at"><dt>签约时间</dt><dd>{{ customer.signed_at === '••••' ? customer.signed_at : formatDateTime(customer.signed_at) }}</dd></div>
                   </template>
                   <div v-if="customer.delivery_status"><dt>交付状态</dt><dd>{{ customer.delivery_status }}</dd></div>
                   <div v-if="customer.high_priority_tags?.length"><dt>高优标签</dt><dd>{{ customer.high_priority_tags.join('、') }}</dd></div>
                   <div v-if="customer.high_priority_note"><dt>自定义标签内容</dt><dd>{{ customer.high_priority_note }}</dd></div>
+                  <template v-for="field in product.custom_fields" :key="field.code">
+                    <div v-if="Object.hasOwn(customer.extra_fields || {}, field.code)"><dt>{{ field.name }}</dt><dd>{{ formatCustomFieldValue(customer.extra_fields[field.code]) }}</dd></div>
+                  </template>
                   <div><dt>最近跟进</dt><dd>{{ formatDateTime(customer.last_followup_at) }}</dd></div>
                   <div><dt>下次跟进</dt><dd :class="{ overdue: customer.overdue_days > 0 }">{{ formatDate(customer.next_followup_at) }}<small v-if="customer.overdue_days > 0" class="overdue-note">逾期 {{ customer.overdue_days }} 天</small></dd></div>
                 </dl>
-                <form v-if="customer.permissions?.can_edit_delivery" class="quick-delivery field" @submit.prevent="emit('save-customer', { delivery_status: delivery })">
+                <form v-if="product.features.enable_sub_statuses && statuses.length && customer.permissions?.can_edit_delivery" class="quick-delivery field" @submit.prevent="emit('save-customer', { delivery_status: delivery })">
                   <label for="delivery-only-status">更新交付状态</label>
-                  <select id="delivery-only-status" v-model="delivery" :disabled="saving"><option v-for="status in DELIVERY_STATUSES" :key="status">{{ status }}</option></select>
+                  <select id="delivery-only-status" v-model="delivery" :disabled="saving"><option v-for="status in statuses" :key="status.code">{{ status.name }}</option></select>
                   <button class="btn btn-primary" :disabled="saving || delivery === customer.delivery_status">保存交付进度</button>
                 </form>
                 <div v-if="customer.remark" class="remark-block"><span>备注</span><p>{{ customer.remark }}</p></div>
@@ -166,7 +178,7 @@ function submitFollowup() {
                     <div class="two-columns">
                       <div class="field"><label for="followup-occurred">本次跟进时间（北京时间）</label><input id="followup-occurred" v-model="followup.followup_at" type="datetime-local"/></div>
                       <div class="field"><label for="followup-next-date">{{ annotationOnly ? '建议跟进日期' : '下次跟进' }}</label><input id="followup-next-date" v-model="followup.next_followup_at" type="date" /></div>
-                      <div v-if="!annotationOnly" class="field"><label for="followup-stage">更新阶段</label><select id="followup-stage" v-model="followup.stage_after"><option value="">保持当前阶段</option><option v-for="stage in STAGES" :key="stage">{{ stage }}</option></select></div>
+                      <div v-if="!annotationOnly" class="field"><label for="followup-stage">更新阶段</label><select id="followup-stage" v-model="followup.stage_after"><option value="">保持当前阶段</option><option v-for="stage in stages" :key="stage.code">{{ stage.name }}</option></select></div>
                     </div>
                   </fieldset>
                   <p v-if="localError || (error && !editing)" class="followup-alert" role="alert">{{ localError || error }}</p>

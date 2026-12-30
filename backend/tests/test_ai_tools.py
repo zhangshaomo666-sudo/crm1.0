@@ -119,7 +119,7 @@ def assert_success(payload, user_id):
     assert payload["context"]["role"]
     assert payload["context"]["scope"]
     assert payload["context"]["as_of_date"]
-    assert payload["context"]["timezone"] == "UTC"
+    assert payload["context"]["timezone"] == "Asia/Shanghai"
     assert isinstance(payload["data"], dict)
     return payload["data"]
 

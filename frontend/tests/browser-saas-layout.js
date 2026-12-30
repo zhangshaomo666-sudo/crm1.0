@@ -126,8 +126,8 @@ async (page) => {
     const response = await route.fetch()
     const summary = await response.json()
     await route.fulfill({ response, json: {
-      ...summary, estimated_amount_total: '149999999999998.50', closed_amount_total: '67999999999999.32',
-      received_amount_total: '17509999894949.18', pending_amount_total: '50490000105050.14',
+      ...summary, estimated_amount_total: '14999999999.85', closed_amount_total: '6799999999.32',
+      received_amount_total: '1750999989.18', pending_amount_total: '5049000010.14',
     } })
   })
   await page.getByRole('tab', { name: '数据看板', exact: true }).click()
@@ -153,7 +153,7 @@ async (page) => {
   ]), 'Dashboard shows four financial KPIs in order')
   for (const width of [1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 1000 })
-    await page.getByText('149,999,999,999,998.50', { exact: true }).waitFor()
+    await page.getByText('¥149,999,999,998,500.00', { exact: true }).waitFor()
     check(await amounts.locator('.kpi-card').evaluateAll(cards => {
       const top = cards[0].getBoundingClientRect().top
       return cards.every(card => {
@@ -168,9 +168,9 @@ async (page) => {
   }
   await page.unroute(summaryURL)
   const scopes = [
-    ['ceo', '当前可见：总负责人｜统计范围：全公司全部客户（含商机推进中、FDE交付、搁置全部 7 个阶段）', '统计范围：全公司人员签约与回款趋势'],
-    ['sales_a', '当前可见：AI专家｜统计范围：全公司三板块共享名录阶段分布（注：顶部金额指标与下方成长趋势仅统计本人负责客户）', '统计范围：本人负责客户签约与回款趋势'],
-    ['generalist', '当前可见：AI综合专家｜统计范围：全公司已签约、FDE交付（正在交付/交付完成）及已签转搁置客户（不含未签约商机）', '统计范围：全公司已签约、FDE交付及已签转搁置客户的签约与回款趋势'],
+    ['ceo', '当前可见：总负责人｜统计范围：全公司客户', '统计范围：全公司客户的签约与回款趋势'],
+    ['sales_a', '当前可见：AI专家｜统计范围：全公司客户（金额仅统计本人负责记录）', '统计范围：本人负责客户的签约与回款趋势'],
+    ['generalist', '当前可见：AI综合专家｜统计范围：全公司客户 · 签署协议、FDE交付、签约后转入搁置', '统计范围：全公司客户 · 签署协议、FDE交付、签约后转入搁置的签约与回款趋势'],
   ]
   for (const [id, stage, trend] of scopes) {
     await account.selectOption(id)

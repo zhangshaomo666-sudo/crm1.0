@@ -98,7 +98,7 @@ def test_audit_export_filters_keyword_source_and_includes_diff(client, db, auth)
 
 def test_customer_edit_and_ai_followup_record_true_diffs(client, db, auth):
     customer = db.get(Customer, "cust-001")
-    old_stage = customer.stage.value
+    old_stage = customer.stage
     response = client.patch("/api/customers/cust-001", headers=auth("sales_a"), json={"stage": "签署协议", "estimated_amount": "99.25"})
     assert response.status_code == 200
     logs = client.get("/api/audit-logs?keyword=华东启航代理商&action=update_customer", headers=auth("ceo")).json()["items"]

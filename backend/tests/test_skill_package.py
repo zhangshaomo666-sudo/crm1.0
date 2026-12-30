@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import select
 import uvicorn
 
+from backend.core.clock import BUSINESS_TIMEZONE_NAME, BUSINESS_TZ, business_range_utc, business_today
 from backend.core.config import Settings
 from backend.core.database import create_tables
 from backend.main import create_app
@@ -143,7 +144,7 @@ def successful_data(result, payload, user_id="sales_a"):
     assert payload["context"]["role"]
     assert payload["context"]["scope"]
     assert payload["context"]["as_of_date"]
-    assert payload["context"]["timezone"] == "UTC"
+    assert payload["context"]["timezone"] == BUSINESS_TIMEZONE_NAME
     return payload["data"]
 
 
@@ -211,6 +212,15 @@ def test_upload_client_queries_v2_board_filters_and_growth(remote_crm, package_e
     assert {row["owner_id"] for row in growth["items"]} == {"sales_a"}
 
 
+def test_upload_client_reads_active_template_and_uses_stable_stage_codes(remote_crm, package_env):
+    schema = successful_data(*run_query(remote_crm, package_env, "meta-schema"))
+    assert schema["template_code"] == "ai_solution" and schema["branding"]["amount_unit"] == "万元"
+    assert schema["role"]["row_scope"] == "shared_masked"
+    records = successful_data(*run_query(remote_crm, package_env, "search_customers",
+                                        "--board", "delivery", "--stage", "delivery", "--delivery-status", "complete"))
+    assert records["items"] and all(row["stage_code"] == "delivery" for row in records["items"])
+
+
 def test_upload_client_respects_detail_rbac(remote_crm, package_env):
     package_env = switched_env(remote_crm, package_env, "generalist")
     result, payload = run_query(
@@ -269,22 +279,28 @@ def test_upload_audit_logs_passes_filters_and_offset_to_read_only_endpoint(remot
     row, = data["items"]
     assert row["source"] == "ai_skill" and row["created_at"].startswith(day)
     assert "新增跟进记录" in row["summary"]
+    expected_from, expected_to = business_range_utc(BASE_DATE - timedelta(days=1), BASE_DATE - timedelta(days=1))
     assert remote_crm["audit_requests"][-1] == ("GET", "ceo", {
-        "created_from": day + "T00:00:00Z", "created_to": day + "T23:59:59.999999Z",
+        "created_from": expected_from.isoformat() + "Z", "created_to": expected_to.isoformat() + "Z",
         "source": "ai_skill", "action": "add_followup", "keyword": "新增跟进记录", "limit": "1", "offset": "1",
     })
 
 
 def test_upload_audit_logs_recent_days_and_default_limit(remote_crm, package_env):
     package_env = switched_env(remote_crm, package_env, "guo")
-    before = datetime.now(timezone.utc).date()
+    before = business_today()
     result, payload = run_query(remote_crm, package_env, "audit-logs", "--user-id", "guo", "--days", "7")
     data = successful_data(result, payload, "guo")
     end = datetime.fromisoformat(data["date_range"]["end"]).date()
-    assert before <= end <= datetime.now(timezone.utc).date()
+    assert before <= end <= business_today()
     assert data["date_range"]["start"] == (end - timedelta(days=6)).isoformat()
     assert data["limit"] == 15 and data["offset"] == 0
-    assert all(data["date_range"]["start"] <= row["created_at"][:10] <= end.isoformat() for row in data["items"])
+    assert all(
+        data["date_range"]["start"]
+        <= datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).replace(tzinfo=timezone.utc).astimezone(BUSINESS_TZ).date().isoformat()
+        <= end.isoformat()
+        for row in data["items"]
+    )
 
 
 def test_upload_audit_logs_does_not_retry_or_elevate_default_identity(remote_crm, package_env):

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
 from backend.core.database import create_db_engine, create_tables, make_session_factory
+from backend.core.product_config import get_product
 from backend.core.migrate_v2 import V2_DEPARTMENTS, V2_USERS
 from backend.models import (
     AuditLog, Customer, CustomerPaymentLog, CustomerStage, CustomerType, Department, DeliveryStatus,
@@ -121,7 +122,7 @@ def _add_history(session, customer, now, offsets):
             result=_result(customer.stage) if latest else (FollowupResult.INTERESTED if anchor and position == 1 else FollowupResult.FOLLOW_UP_NEEDED),
             next_plan="按约定日期回访并更新状态" if latest else ("整理需求清单" if anchor and position == 1 else "核对方案与参与人员"),
             next_followup_at=customer.next_followup_at if latest else (now - timedelta(days=days - 2)).date(),
-            stage_after=(customer.stage if latest else (CustomerStage.INITIAL_CONTACT if anchor and position == 1 else CustomerStage.REQUIREMENTS)).value,
+            stage_after=(customer.stage if latest else (CustomerStage.INITIAL_CONTACT if anchor and position == 1 else CustomerStage.REQUIREMENTS)),
         ))
 
 
@@ -157,6 +158,9 @@ def _seed_business_fields(session, customer, number, now):
 
 def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
     """Insert only missing fixture rows; retain existing user edits and history."""
+    product = get_product(session)
+    if product.template_code != "ai_solution" or {stage.name for stage in product.stages} != set(CustomerStage):
+        return  # The AI demo fixtures must not inject stages into a different active template.
     now = datetime.combine(base_date, time(4, 0))
     for department_id, name in V2_DEPARTMENTS:
         if session.get(Department, department_id) is None:
@@ -267,8 +271,8 @@ def seed_database(session: Session, *, base_date: date = BASE_DATE) -> None:
         actor = session.get(User, actor_id)
         changes = {
             "create_customer": [{"field": "customer_name", "label": "客户名称", "old": None, "new": target.customer_name}],
-            "update_customer": [{"field": "priority", "label": "优先级", "old": "中" if target.priority.value == "低" else "低", "new": target.priority.value}],
-            "add_followup": [{"field": "stage", "label": "阶段", "old": "需求沟通" if target.stage.value == "初次接触" else "初次接触", "new": target.stage.value}],
+            "update_customer": [{"field": "priority", "label": "优先级", "old": "中" if target.priority == "低" else "低", "new": target.priority}],
+            "add_followup": [{"field": "stage", "label": "阶段", "old": "需求沟通" if target.stage == "初次接触" else "初次接触", "new": target.stage}],
             "update_assignment": [{"field": "owner_id", "label": "负责人", "old": "sales_b" if target.owner_id == "sales_a" else "sales_a", "new": target.owner_id}],
         }[action]
         kwargs = {"changes_json": json.dumps(changes, ensure_ascii=False)} if hasattr(AuditLog, "changes_json") else {}

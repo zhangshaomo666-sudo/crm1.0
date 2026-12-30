@@ -46,8 +46,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     recent = command("list_recent_customers", "最近 N 天跟进的客户", True)
     recent.add_argument("--days", type=int, default=7)
-    recent.add_argument("--customer-type", choices=["代理商", "B端", "G端", "渠道", "C端"])
-    recent.add_argument("--priority", choices=["高", "中", "低"])
+    recent.add_argument("--customer-type")
+    recent.add_argument("--priority")
 
     search = command("search_customers", "权限内客户检索", True)
     search.add_argument("--keyword")

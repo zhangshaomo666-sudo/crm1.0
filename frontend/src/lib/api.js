@@ -93,6 +93,16 @@ export function createApi(getUserId) {
     users: (signal) => request('/api/users', { signal }),
     departments: (signal) => request('/api/departments', { signal }),
     me: (signal) => request('/api/me', { signal }),
+    config: (signal) => request('/api/meta/config', { signal }),
+    filterOptions: (signal) => request('/api/customers/filter-options', { signal }),
+    adminDicts: (signal) => request('/api/admin/dicts', { signal }),
+    toggleDictStatus: (dictType, code, enabled, signal) => request(
+      `/api/admin/dicts/${encodeURIComponent(dictType)}/${encodeURIComponent(code)}/status`,
+      { method: 'PATCH', body: { enabled }, signal },
+    ),
+    migrateDictItem: (payload, signal) => request('/api/admin/dicts/migrate', {
+      method: 'POST', body: payload, signal,
+    }),
     auditLogs: (filters = {}, signal) => request(`/api/audit-logs${queryString(filters)}`, { signal }),
     checkDuplicate: (filters = {}, signal) => request(`/api/customers/check-duplicate${queryString(filters)}`, { signal }),
     exportCustomers: (filters = {}, signal) => {

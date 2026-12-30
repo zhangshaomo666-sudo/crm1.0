@@ -1,6 +1,6 @@
 async (page) => {
   const check = (ok, message) => { if (!ok) throw new Error(message) }
-  check(await page.title() === '客户管理系统', 'Production page title')
+  await page.waitForFunction(() => document.title === '智能客户管理系统')
 
   const account = page.getByRole('combobox', { name: '账号', exact: true })
   await account.waitFor()

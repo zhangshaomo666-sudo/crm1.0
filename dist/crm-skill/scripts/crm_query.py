@@ -17,22 +17,19 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
+BUSINESS_TIMEZONE_NAME = "Asia/Shanghai"
+BUSINESS_TZ = timezone(timedelta(hours=8), name=BUSINESS_TIMEZONE_NAME)
+
 
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
-STAGES = ("初次接触", "需求沟通", "解决方案", "谈判跟进", "签署协议", "FDE交付", "搁置")
 CUSTOMER_FIELDS = {
     "customer_name", "customer_type", "contact_name", "contact_info", "source_channel",
     "stage", "priority", "start_date", "estimated_amount", "need_support",
     "support_detail", "support_assignee_id", "next_followup_at", "remark",
-    "delivery_status", "high_priority_tags", "high_priority_note", "contract_amount", "received_amount",
+    "delivery_status", "high_priority_tags", "high_priority_note", "contract_amount", "received_amount", "extra_fields",
 }
 CREATE_REQUIRED = {"customer_name", "customer_type", "contact_name", "contact_info", "source_channel"}
 WRITE_UNCONFIRMED = "写入结果未确认，请先查询客户档案或跟进记录，避免重复提交"
-SCOPES = {
-    "company_leader": "全公司客户",
-    "ai_expert": "全公司共享名录；仅本人负责客户显示敏感字段",
-    "ai_generalist": "已签约、FDE交付及签约后搁置客户",
-}
 MULTI_FILTERS = ("customer_type", "stage", "priority", "high_priority_tags", "owner_id")
 BOARD_FILTERS = ("board", "delivery_status")
 
@@ -93,9 +90,10 @@ def make_parser():
     def customer_filters(item):
         for field in MULTI_FILTERS:
             item.add_argument("--" + field.replace("_", "-"), action="append", help="可重复传参或以逗号分隔")
-        item.add_argument("--board", choices=["opportunity", "delivery", "on_hold"])
-        item.add_argument("--delivery-status", choices=["正在交付", "交付完成"])
+        item.add_argument("--board", help="板块代码或名称，见 meta-schema")
+        item.add_argument("--delivery-status", help="启用的子状态代码或名称，见 meta-schema")
 
+    command("meta-schema", "读取当前 CRM 模板、可选词汇和账号权限")
     recent = command("list_recent_customers", "最近 N 天跟进客户", True)
     recent.add_argument("--days", type=integer_between(1, 3650), default=7)
     customer_filters(recent)
@@ -120,9 +118,9 @@ def make_parser():
     pipeline.add_argument("--start-date", help="UTC 日期 YYYY-MM-DD，包含当日")
     pipeline.add_argument("--end-date", help="UTC 日期 YYYY-MM-DD，包含当日")
     customer_filters(pipeline)
-    growth = command("growth-trends", "按周、月、年查询签约及回款趋势")
-    growth.add_argument("--granularity", choices=["week", "month", "year"], default="month")
-    growth.add_argument("--period", help="ISO 周 YYYY-Www、月 YYYY-MM、年 YYYY；留空查当前周期")
+    growth = command("growth-trends", "查询当前模板启用的签约及回款趋势")
+    growth.add_argument("--granularity", choices=["week", "month", "quarter", "year"], default="month")
+    growth.add_argument("--period", help="ISO 周 YYYY-Www、月 YYYY-MM、季 YYYY-Qn、年 YYYY；留空查当前周期")
     customer_filters(growth)
     audit = command("audit-logs", "只读查询授权范围内的客户审计日志", True)
     audit.add_argument("--days", type=integer_between(1, 3650), help="最近 N 个 UTC 自然日，含当天")
@@ -140,7 +138,7 @@ def make_parser():
                           choices=["线上会议", "拜访", "来访", "微信", "电话", "邮件"])
     followup.add_argument("--result", required=True,
                           choices=["有意向", "实质性洽谈", "需再跟进", "暂无意向", "成交", "搁置", "流失"])
-    followup.add_argument("--stage", dest="stage_after", choices=STAGES)
+    followup.add_argument("--stage", dest="stage_after", help="阶段代码或名称，见 meta-schema")
     followup.add_argument("--next-date", dest="next_followup_at", help="下次跟进日期 YYYY-MM-DD")
     followup.add_argument("--followup-at", help="本次跟进时间（ISO 8601，未带时区按 UTC）")
     create = command("create-customer", "查重后新建客户档案")
@@ -385,17 +383,19 @@ def customer_payload(raw, *, create):
 
 def execute(client, args):
     now = client.now
+    if args.command == "meta-schema":
+        return client.get("/api/meta/schema")
     if args.command == "audit-logs":
         period = date_range(args)
         if args.days is not None:
-            today = now.date()
+            today = now.astimezone(BUSINESS_TZ).date()
             period = (today - timedelta(days=args.days - 1), today)
         filters = {"source": args.source, "action": args.action, "keyword": args.keyword,
                    "limit": args.limit, "offset": args.offset}
         if period is not None:
             start, end = period
-            filters["created_from"] = iso_time(datetime.combine(start, time.min, timezone.utc))
-            filters["created_to"] = iso_time(datetime.combine(end, time.max, timezone.utc))
+            filters["created_from"] = iso_time(datetime.combine(start, time.min, BUSINESS_TZ).astimezone(timezone.utc))
+            filters["created_to"] = iso_time(datetime.combine(end, time.max, BUSINESS_TZ).astimezone(timezone.utc))
         data = client.get("/api/audit-logs", filters)
         data["date_range"] = {"start": period[0].isoformat(), "end": period[1].isoformat()} if period else None
         return data
@@ -431,14 +431,15 @@ def execute(client, args):
             start, end = parsed_period
             period = {"start": start.isoformat(), "end": end.isoformat()}
             filters.update({
-                "last_followup_from": iso_time(datetime.combine(start, time.min, timezone.utc)),
-                "last_followup_to": iso_time(datetime.combine(end, time.max, timezone.utc)),
+                "last_followup_from": iso_time(datetime.combine(start, time.min, BUSINESS_TZ).astimezone(timezone.utc)),
+                "last_followup_to": iso_time(datetime.combine(end, time.max, BUSINESS_TZ).astimezone(timezone.utc)),
             })
         summary = client.get("/api/dashboard/summary", filters)
         data = {"dimension": args.dimension, "items": summary["by_" + args.dimension],
                 "total_customers": summary["total_customers"], "date_range": period,
                 "date_basis": "last_followup_at"}
-        for field in ("estimated_amount_total", "closed_amount_total"):
+        for field in ("estimated_amount_total", "closed_amount_total", "received_amount_total",
+                      "pending_amount_total", "collection_rate", "won_count", "lost_count"):
             if field in summary:
                 data[field] = summary[field]
         return data
@@ -454,7 +455,7 @@ def execute(client, args):
                         "owner_name": args.owner_name, "need_support": args.need_support})
     else:
         filters.update({"overdue": "true", "next_followup_on_or_before":
-                        (now.date() - timedelta(days=args.days_overdue)).isoformat()})
+                        (now.astimezone(BUSINESS_TZ).date() - timedelta(days=args.days_overdue)).isoformat()})
     data = client.get("/api/customers", filters)
     if args.command == "list_recent_customers":
         data["period"] = {"start": filters["last_followup_from"], "end": filters["last_followup_to"]}
@@ -507,7 +508,7 @@ def main(argv=None):
             raise QueryError("INVALID_ARGUMENT", "timeout 必须在 1 到 120 秒之间")
         client = Client(resolve_base_url(), user_id, timeout, switch_token)
         actor = client.get("/api/me")
-        if actor.get("user_id") != user_id or actor.get("role") not in SCOPES:
+        if actor.get("user_id") != user_id or not isinstance(actor.get("role"), str):
             raise QueryError("INVALID_RESPONSE", "后端返回的身份与当前请求不一致")
         authentication = {"method": "default"}
         if client.authentication_mode == "switch_token":
@@ -519,9 +520,9 @@ def main(argv=None):
         elif user_id != "sales_a" and client.authentication_mode != "default":
             raise QueryError("FORBIDDEN", "后端未确认短时令牌切换")
         context = {"user_id": user_id, "name": actor.get("name"), "role": actor["role"],
-                   "scope": SCOPES[actor["role"]], "as_of_date": client.now.date().isoformat(),
-                   "timezone": "UTC", "time_source": client.time_source, "authentication": authentication}
-        if args.command == "create-customer" and actor["role"] not in {"company_leader", "ai_expert"}:
+                   "scope": actor.get("job_title") or actor["role"], "as_of_date": client.now.astimezone(BUSINESS_TZ).date().isoformat(),
+                   "timezone": BUSINESS_TIMEZONE_NAME, "time_source": client.time_source, "authentication": authentication}
+        if args.command == "create-customer" and not actor.get("permissions", {}).get("can_create_customer"):
             raise QueryError("FORBIDDEN", "当前角色不能通过 AI 新建客户")
         data = execute(client, args)
         if args.command == "audit-logs":

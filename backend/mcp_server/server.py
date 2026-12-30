@@ -10,7 +10,7 @@ from pydantic import Field
 
 from backend.core.config import Settings
 from backend.mcp_server.runtime import TOOL_INPUTS, ToolRuntime, error_result
-from backend.models import CustomerStage, CustomerType, FollowupMethod, FollowupResult, Priority
+from backend.models import FollowupMethod, FollowupResult
 from datetime import date, datetime
 from backend.schemas.ai_tools import DateRange
 from backend.schemas.customer_write import CustomerCreate, CustomerUpdate
@@ -86,8 +86,8 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
 
     @server.tool(annotations=annotations, structured_output=False)
     def list_recent_customers(
-        days: DayCount = 7, customer_type: CustomerType | None = None,
-        priority: Priority | None = None, limit: PageLimit = 15, offset: PageOffset = 0,
+        days: DayCount = 7, customer_type: str | None = None,
+        priority: str | None = None, limit: PageLimit = 15, offset: PageOffset = 0,
         user_id: str | None = None,
     ) -> CallToolResult:
         """最近 N×24 小时（默认7天）内跟进的可见客户，附最近跟进和逾期天数。"""
@@ -98,7 +98,7 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
 
     @server.tool(annotations=annotations, structured_output=False)
     def search_customers(
-        keyword: str | None = None, stage: CustomerStage | None = None,
+        keyword: str | None = None, stage: str | None = None,
         owner_name: str | None = None, need_support: bool | None = None,
         limit: PageLimit = 15, offset: PageOffset = 0, user_id: str | None = None,
     ) -> CallToolResult:
@@ -148,7 +148,7 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
         result: FollowupResult,
         customer_id: str | None = None,
         customer_name: str | None = None,
-        stage_after: CustomerStage | None = None,
+        stage_after: str | None = None,
         next_followup_at: date | None = None,
         user_id: str | None = None,
         followup_at: datetime | None = None,

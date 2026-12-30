@@ -8,9 +8,11 @@ import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from backend.core.product_config import get_product
+from backend.core.rbac import require_export
 from backend.models import AuditLog, Customer
 from backend.services.audit import audit_statement, serialize_audit
-from backend.services.customers import CUSTOMER_ORDER, filtered_customers_statement
+from backend.services.customers import customer_order, filtered_customers_statement
 from backend.services.serialization import serialize_customer
 
 
@@ -40,9 +42,11 @@ def csv_chunks(headers, rows):
 
 
 def customer_export_rows(session: Session, actor, filters):
+    require_export(actor)
+    product = get_product(session)
     statement = filtered_customers_statement(session, actor, filters).options(
         selectinload(Customer.owner), selectinload(Customer.collaborators)
-    ).order_by(*CUSTOMER_ORDER)
+    ).order_by(*customer_order(product))
     headers = ["客户ID", "客户名称", "类型", "联系人", "电话", "负责人", "阶段", "优先级",
                "预计金额（万元）", "签约金额（万元）", "已回款（万元）", "首次签约", "交付状态", "高优标签", "高优备注",
                "需支持", "支持事项", "建档时间", "最近跟进", "下次跟进", "来源", "备注"]
@@ -59,6 +63,7 @@ def customer_export_rows(session: Session, actor, filters):
 
 
 def audit_export_rows(session: Session, actor, *, source=None, action=None, keyword=None):
+    require_export(actor)
     statement = audit_statement(session, actor, source=source, action=action, keyword=keyword).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
     headers = ["日志ID", "操作时间", "操作人", "来源", "操作", "客户ID", "客户名称", "摘要", "变更明细"]
     def rows():

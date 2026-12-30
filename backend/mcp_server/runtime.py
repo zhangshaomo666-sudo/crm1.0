@@ -12,14 +12,15 @@ from pydantic import BaseModel, ValidationError as InputValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend import services
-from backend.core.clock import utc_now
+from backend.core.clock import BUSINESS_TIMEZONE_NAME, BUSINESS_TZ, business_today
 from backend.core.config import Settings, get_settings
 from backend.core.database import create_db_engine, make_session_factory
 from backend.core.errors import (
     AuthenticationError, ForbiddenError, NotFoundError, ValidationError,
 )
 from backend.core.identity import SWITCH_TOKEN_PATTERN, require_ai_user
-from backend.models import Role, User
+from backend.core.rbac import role_policy
+from backend.models import User
 from backend.schemas.ai_tools import (
     AddFollowupInput, CreateCustomerInput, DetailInput, OverdueInput, PipelineInput, RecentInput, SearchInput,
     UpdateCustomerInput,
@@ -37,11 +38,6 @@ TOOL_INPUTS: dict[str, type[BaseModel]] = {
     "add-followup": AddFollowupInput,
     "create-customer": CreateCustomerInput,
     "update-customer": UpdateCustomerInput,
-}
-SCOPES = {
-    Role.COMPANY_LEADER: "全公司客户",
-    Role.AI_EXPERT: "全公司共享名录；仅本人负责客户显示敏感字段",
-    Role.AI_GENERALIST: "已签约、FDE交付和签约后搁置客户",
 }
 
 
@@ -71,10 +67,11 @@ def error_result(code: str, message: str, context: dict | None = None) -> dict:
 
 
 def identity_context(actor: User) -> dict:
+    policy = role_policy(actor)
     return {
-        "user_id": actor.user_id, "name": actor.name, "role": actor.role.value,
-        "department_id": actor.department_id, "scope": SCOPES[actor.role],
-        "as_of_date": utc_now().date().isoformat(), "timezone": "UTC",
+        "user_id": actor.user_id, "name": actor.name, "role": actor.role,
+        "department_id": actor.department_id, "scope": policy.name if policy else "无业务访问权限",
+        "as_of_date": business_today().isoformat(), "timezone": BUSINESS_TIMEZONE_NAME,
     }
 
 
@@ -108,17 +105,17 @@ class ToolRuntime:
                     raise AuthenticationError("无效的演示身份")
                 remote = FollowupClient(selected_id.strip(), token)
                 actor = remote.request("/api/me")
-                if actor.get("user_id") != selected_id.strip() or actor.get("role") not in {role.value for role in Role}:
+                if actor.get("user_id") != selected_id.strip() or not isinstance(actor.get("role"), str):
                     raise RemoteToolError("INVALID_RESPONSE", "后端身份响应与请求不一致")
                 context = {
                     "user_id": actor["user_id"], "name": actor.get("name"), "role": actor["role"],
-                    "scope": SCOPES[Role(actor["role"])], "timezone": "UTC",
-                    "as_of_date": remote.now.date().isoformat(),
+                    "scope": actor["role"], "timezone": BUSINESS_TIMEZONE_NAME,
+                    "as_of_date": remote.now.astimezone(BUSINESS_TZ).date().isoformat(),
                 }
                 if remote.switch_token_id:
                     context["authentication"] = {"method": "switch_token", "token_id": remote.switch_token_id}
                 if isinstance(payload, CreateCustomerInput):
-                    if actor["role"] not in {Role.COMPANY_LEADER, Role.AI_EXPERT}:
+                    if not actor.get("permissions", {}).get("can_create_customer"):
                         raise ForbiddenError("当前角色不能通过 AI 新建客户")
                     data = remote.create_customer(payload.customer.model_dump(mode="json", exclude_unset=True))
                 elif isinstance(payload, UpdateCustomerInput):

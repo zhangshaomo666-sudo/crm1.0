@@ -162,3 +162,7 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/api/customers/cust-00
 ```
 
 测试不读写本地演示数据库。
+
+## v3 产品模板
+
+默认模板与通用 B2B 模板位于根目录 `templates/`。首次启动自动创建配置表并载入默认模板，已应用的模板在重启后继续生效。使用 `scripts/apply_template.py --file … --dry-run` 预检，正式应用前先停止数据库写入进程。映射、备份及元数据接口见[模板使用说明](../README.md#行业模板)。

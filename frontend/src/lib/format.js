@@ -1,10 +1,3 @@
-export const TYPES = ['代理商', 'B端', 'G端', '渠道', 'C端']
-export const STAGES = ['初次接触', '需求沟通', '解决方案', '谈判跟进', '签署协议', 'FDE交付', '搁置']
-export const BOARDS = { opportunity: '商机推进中', delivery: 'FDE交付客户池', on_hold: '搁置客户池' }
-export const DELIVERY_STATUSES = ['正在交付', '交付完成']
-export const HIGH_PRIORITY_TAGS = ['快速成交', '金额重大', '行业示范', '特殊重点', '自定义']
-export const PRIORITIES = ['高', '中', '低']
-export const CHANNELS = ['电话', '微信', '邮件', '拜访', '线上会议', '展会', '推荐', '官方', '资源', '其他']
 export const FOLLOWUP_METHODS = ['线上会议', '拜访', '来访', '微信', '电话', '邮件']
 export const FOLLOWUP_RESULTS = ['有意向', '实质性洽谈', '需再跟进', '暂无意向', '成交', '搁置', '流失']
 
@@ -56,23 +49,25 @@ export function displayName(name, role) {
 }
 
 export function identityLabel(user) {
-  const name = displayName(user.name, user.role)
-  const title = ROLE_LABELS[user.role] || user.job_title?.trim()
-  return user.role === 'ai_generalist' || !title || title === name ? name : `${title} · ${name}`
+  const name = displayName(user.name)
+  const title = user.job_title?.trim() || ROLE_LABELS[user.role]
+  return !title || title === name || name === ROLE_LABELS[user.role] ? title || name : `${title} · ${name}`
 }
 
 const roleOrder = { company_leader: 0, ai_generalist: 1, ai_expert: 2 }
 const personOrder = { ceo: 0, guo: 1, sales_a: 0, sales_b: 1, sales_c: 2, sales_d: 3 }
 
-export function sortPeople(users) {
+export function sortPeople(users, roles = []) {
+  const templateOrder = Object.fromEntries(roles.map((role, index) => [role.code, index]))
   return [...users].sort((a, b) =>
-    (roleOrder[a.role] ?? 3) - (roleOrder[b.role] ?? 3)
+    (templateOrder[a.role] ?? roleOrder[a.role] ?? 100) - (templateOrder[b.role] ?? roleOrder[b.role] ?? 100)
     || (personOrder[a.user_id] ?? 4) - (personOrder[b.user_id] ?? 4)
     || a.user_id.localeCompare(b.user_id))
 }
 
 export function userName(users, id) {
   const user = Array.isArray(users) ? users.find((item) => item.user_id === id) : null
+  if (user?.name === ROLE_LABELS.ai_generalist && user.job_title) return user.job_title
   return displayName(user?.name, user?.role) || id || '--'
 }
 

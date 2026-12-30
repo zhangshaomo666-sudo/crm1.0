@@ -3,6 +3,7 @@
 from backend.models.entities import Customer, CustomerPaymentLog, Department, FollowupLog, User, customer_collaborators
 from backend.models.audit import AuditLog
 from backend.models.demo_switch import DemoSwitchToken
+from backend.models.configuration import AppSettings, CrmPool, CrmStage, CrmDictItem, RolePolicy
 from backend.models.enums import (
     CustomerStage,
     CustomerType,

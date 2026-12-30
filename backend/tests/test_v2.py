@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from backend.models import Customer, CustomerPaymentLog, User
 from backend.core.config import Settings
-from backend.core.clock import utc_now
+from backend.core.clock import business_today, utc_now
 from backend.core.database import create_db_engine, create_tables
 
 
@@ -142,8 +142,8 @@ def test_growth_uses_real_payment_deltas_and_signed_amounts(client, db, auth, gr
     assert Decimal(str(summary["estimated_amount_total"])) == 55
     assert Decimal(str(summary["closed_amount_total"])) == 40
     data = result.json()
-    assert data["granularity"] == grain and data["timezone"] == "UTC"
-    today = utc_now().date()
+    assert data["granularity"] == grain and data["timezone"] == "Asia/Shanghai"
+    today = business_today()
     year, week, _ = today.isocalendar()
     assert data["period"] == {"week": f"{year}-W{week:02d}", "month": str(today)[:7], "year": str(today.year)}[grain]
     points = data["items"][0]["points"]
@@ -152,7 +152,9 @@ def test_growth_uses_real_payment_deltas_and_signed_amounts(client, db, auth, gr
     assert sum(Decimal(str(row["signed_amount"])) for row in points) == 40
     assert sum(Decimal(str(row["received_amount"])) for row in points) == 25
     assert client.patch(path, headers=headers, json={"stage": "搁置"}).status_code == 200
-    assert Decimal(str(client.get("/api/dashboard/summary", headers=headers, params=filters).json()["closed_amount_total"])) == 0
+    paused = client.get("/api/dashboard/summary", headers=headers, params=filters).json()
+    assert Decimal(str(paused["closed_amount_total"])) == 40
+    assert Decimal(str(paused["pending_amount_total"])) == 15
 
 
 def test_ai_cannot_assign_or_forge_system_fields_and_no_delete_routes(client, auth):
@@ -215,18 +217,18 @@ def test_payment_summary_clamps_each_contract_and_respects_role_and_filters(clie
         return data["total_customers"], tuple(Decimal(str(data[field])) for field in fields)
 
     for user, count, amounts in [
-        ("ceo", 6, ("160.70", "123.07", "90.12")),
-        ("guo", 6, ("160.70", "123.07", "90.12")),
-        ("generalist", 5, ("160.70", "123.07", "90.12")),
+        ("ceo", 6, ("230.70", "163.07", "120.12")),
+        ("guo", 6, ("230.70", "163.07", "120.12")),
+        ("generalist", 5, ("230.70", "163.07", "120.12")),
         ("sales_a", 6, ("100.10", "20.03", "80.07")),
         ("sales_b", 6, ("50.55", "100.99", "0")),
         ("sales_c", 6, ("10.05", "0", "10.05")),
-        ("sales_d", 6, ("0", "2.05", "0")),
+        ("sales_d", 6, ("70", "42.05", "30")),
     ]:
         assert summary(user) == (count, tuple(map(Decimal, amounts)))
     assert summary("ceo", board="delivery") == (2, (Decimal("60.60"), Decimal("100.99"), Decimal("10.05")))
     assert summary("sales_a", owner_id="sales_b") == (1, (0, 0, 0))
-    assert summary("generalist", board="on_hold") == (1, (0, 0, 0))
+    assert summary("generalist", board="on_hold") == (1, (70, 40, 30))
     assert summary("ceo", keyword="没有匹配的客户") == (0, (0, 0, 0))
 
 
@@ -259,7 +261,7 @@ def test_pending_amount_is_derived_and_omitted_from_redacted_or_unsigned_rows(cl
             assert not amount_fields & record.keys()
     assert client.patch(path, headers=headers, json={"pending_amount": "10"}).status_code == 422
     assert client.post("/api/customers", headers=headers, json=payload(pending_amount="10")).status_code == 422
-    for stage, received, expected in (("FDE交付", "39.99", Decimal("0.11")), ("FDE交付", "41", 0), ("搁置", "41", None)):
+    for stage, received, expected in (("FDE交付", "39.99", Decimal("0.11")), ("FDE交付", "41", 0), ("搁置", "41", 0)):
         update = client.patch(path, headers=headers, json={"stage": stage, "received_amount": received})
         assert update.status_code == 200, update.text
         for record in (update.json(), *records("generalist")):
@@ -391,6 +393,7 @@ def test_existing_v2_repairs_are_idempotent(client, db):
     ("month", "2024-02", 29, "2024-02-01", "2024-02-29"),
     ("month", "2025-01", 31, "2025-01-01", "2025-01-31"),
     ("year", "2024", 12, "2024-01-01", "2024-12-01"),
+    ("quarter", "2024-Q2", 3, "2024-04-01", "2024-06-01"),
 ])
 def test_growth_returns_complete_zero_filled_selected_period(client, auth, grain, period, count, first, last):
     response = client.get("/api/dashboard/growth-trends", headers=auth("sales_a"),
@@ -410,3 +413,138 @@ def test_growth_returns_complete_zero_filled_selected_period(client, auth, grain
 def test_growth_rejects_invalid_period_or_removed_granularity(client, auth, grain, period):
     assert client.get("/api/dashboard/growth-trends", headers=auth("ceo"),
                       params={"granularity": grain, "period": period}).status_code == 422
+
+
+def test_delivery_status_multi_select_board_counts_and_no_store_headers(client, auth):
+    ceo = auth("ceo")
+    generalist = auth("generalist")
+
+    # Verify Cache-Control: no-store on list, summary, trends, departments, and config
+    for path in ("/api/customers", "/api/dashboard/summary", "/api/dashboard/growth-trends", "/api/departments", "/api/meta/config"):
+        resp = client.get(path, headers=ceo)
+        assert resp.status_code == 200, (path, resp.text)
+        assert resp.headers.get("cache-control") == "no-store", path
+
+    # Create two delivery customers with distinct sub-statuses
+    c1 = client.post("/api/customers", headers=ceo, json=payload(
+        customer_name="多选子状态甲", stage="delivery", delivery_status="in_progress", owner_id="sales_a",
+    ))
+    c2 = client.post("/api/customers", headers=ceo, json=payload(
+        customer_name="多选子状态乙", stage="delivery", delivery_status="complete", owner_id="sales_a",
+    ))
+    assert c1.status_code == 201 and c2.status_code == 201
+
+    # Single, comma-separated, repeated, and stage-qualified delivery_status queries
+    single = client.get("/api/customers", headers=ceo, params={"keyword": "多选子状态", "delivery_status": "in_progress"}).json()
+    assert single["total"] == 1 and single["items"][0]["delivery_status"] == "正在交付"
+
+    comma = client.get("/api/customers", headers=ceo, params={"keyword": "多选子状态", "delivery_status": "in_progress,complete"}).json()
+    assert comma["total"] == 2
+
+    qualified = client.get("/api/customers", headers=ceo, params=[
+        ("keyword", "多选子状态"), ("delivery_status", "delivery:in_progress"), ("delivery_status", "delivery:complete"),
+    ]).json()
+    assert qualified["total"] == 2
+
+    # Unknown sub-status rejected with 422
+    assert client.get("/api/customers", headers=ceo, params={"delivery_status": "nonexistent"}).status_code == 422
+
+    # board_counts reflects real-time RBAC scope and updates immediately on stage transitions
+    ceo_before = client.get("/api/customers", headers=ceo, params={"board": "delivery"}).json()["board_counts"]
+    gen_before = client.get("/api/customers", headers=generalist, params={"board": "delivery"}).json()["board_counts"]
+    assert sum(ceo_before.values()) > sum(gen_before.values())
+    assert ceo_before["delivery"] == gen_before["delivery"]
+
+    # Move c1 from delivery -> on_hold (paused) and verify board_counts shifts immediately
+    moved = client.patch(f"/api/customers/{c1.json()['customer_id']}", headers=ceo, json={"stage": "paused"})
+    assert moved.status_code == 200, moved.text
+    ceo_after = client.get("/api/customers", headers=ceo, params={"board": "delivery"}).json()["board_counts"]
+    gen_after = client.get("/api/customers", headers=generalist, params={"board": "delivery"}).json()["board_counts"]
+    assert ceo_after["delivery"] == ceo_before["delivery"] - 1
+    assert ceo_after["on_hold"] == ceo_before["on_hold"] + 1
+    # generalist has include_paused_if_won=True, and c1 was signed upon entering delivery
+    assert gen_after["delivery"] == gen_before["delivery"] - 1
+    assert gen_after["on_hold"] == gen_before["on_hold"] + 1
+
+
+def test_dict_governance_rbac_soft_toggle_filter_options_and_batch_migration(client, db, auth):
+    ceo = auth("ceo")
+    ceo_ai = {**ceo, "X-Client-Source": "ai_skill"}
+
+    # 1. RBAC: only company_leader on web can manage dicts
+    for hdr in (ceo_ai, auth("sales_a"), auth("generalist")):
+        assert client.get("/api/admin/dicts", headers=hdr).status_code == 403
+        assert client.patch("/api/admin/dicts/customer_type/channel/status", headers=hdr, json={"enabled": False}).status_code == 403
+        assert client.post("/api/admin/dicts/migrate", headers=hdr, json={
+            "dict_type": "customer_type", "source_code": "channel", "target_code": "business",
+        }).status_code == 403
+
+    # 2. high_priority_note trim + empty-string normalization
+    c_note = client.post("/api/customers", headers=ceo, json=payload(
+        customer_name="备注归一化样本", priority="high",
+        high_priority_tags=["fast", "special", "custom"], high_priority_note="  重点关注  ",
+    ))
+    assert c_note.status_code == 201, c_note.text
+    assert c_note.json()["high_priority_note"] == "重点关注"
+    c_note_id = c_note.json()["customer_id"]
+
+    cleared_blank = client.patch(f"/api/customers/{c_note_id}", headers=ceo, json={"high_priority_note": "   "})
+    assert cleared_blank.status_code == 200 and cleared_blank.json()["high_priority_note"] is None
+
+    # 3. Core linkage items are protected from disabling
+    assert client.patch("/api/admin/dicts/priority/high/status", headers=ceo, json={"enabled": False}).status_code == 422
+    assert client.patch("/api/admin/dicts/high_priority_tag/custom/status", headers=ceo, json={"enabled": False}).status_code == 422
+
+    # 4. Soft-disable high_priority_tag/special: hidden in /meta/config & blocked on new select,
+    #    preserved on existing customer edit, and visible in filter-options while referenced
+    dis_tag = client.patch("/api/admin/dicts/high_priority_tag/special/status", headers=ceo, json={"enabled": False})
+    assert dis_tag.status_code == 200 and dis_tag.json()["enabled"] is False
+
+    meta_tags = {item["code"] for item in client.get("/api/meta/config", headers=ceo).json()["dicts"]["high_priority_tag"]}
+    assert "special" not in meta_tags
+
+    # Newly selecting disabled tag fails with 422
+    bad_new = client.post("/api/customers", headers=ceo, json=payload(
+        customer_name="禁用标签新客户", priority="high", high_priority_tags=["special"],
+    ))
+    assert bad_new.status_code == 422
+
+    # Editing existing customer that already holds disabled tag preserves it
+    kept = client.patch(f"/api/customers/{c_note_id}", headers=ceo, json={
+        "high_priority_tags": ["快速成交", "特殊重点", "自定义"], "remark": "保留停用标签",
+    })
+    assert kept.status_code == 200 and "特殊重点" in kept.json()["high_priority_tags"]
+
+    # filter-options includes disabled tag while ref_count >= 1, and list filter works
+    f_opts = client.get("/api/customers/filter-options", headers=ceo)
+    assert f_opts.status_code == 200 and f_opts.headers.get("cache-control") == "no-store"
+    special_opt = next(item for item in f_opts.json()["dicts"]["high_priority_tag"] if item["code"] == "special")
+    assert special_opt["enabled"] is False and special_opt["reference_count"] >= 1
+    filtered = client.get("/api/customers", headers=ceo, params={"keyword": "备注归一化样本", "high_priority_tags": "special"})
+    assert filtered.status_code == 200 and filtered.json()["total"] == 1
+
+    # 5. Batch migrate special -> fast (deduplicates on c_note which already had fast + special)
+    mig = client.post("/api/admin/dicts/migrate", headers=ceo, json={
+        "dict_type": "high_priority_tag", "source_code": "special", "target_code": "fast",
+    })
+    assert mig.status_code == 200, mig.text
+    assert mig.json()["affected_count"] >= 1 and c_note_id in mig.json()["affected_customer_ids"]
+
+    detail_after = client.get(f"/api/customers/{c_note_id}", headers=ceo).json()
+    assert detail_after["high_priority_tags"] == ["快速成交", "自定义"]
+
+    # After migration, disabled special has 0 refs and disappears from filter-options automatically
+    f_opts_after = client.get("/api/customers/filter-options", headers=ceo).json()["dicts"]["high_priority_tag"]
+    assert all(item["code"] != "special" for item in f_opts_after)
+
+    # 6. Verify audit logs recorded both toggle_dict_item and migrate_dict_item
+    logs = client.get("/api/audit-logs", headers=ceo, params={"limit": 50}).json()["items"]
+    actions = {row["action"] for row in logs}
+    assert {"toggle_dict_item", "migrate_dict_item"} <= actions
+    mig_log = next(row for row in logs if row["action"] == "migrate_dict_item")
+    assert mig_log["actor_id"] == "ceo" and mig_log["target_type"] == "dict_item"
+    change_map = {entry["field"]: entry for entry in mig_log["changes"]}
+    assert change_map["code"] == {"field": "code", "label": "字典项代码", "old": "special", "new": "fast"}
+    assert change_map["affected_count"]["new"] == mig.json()["affected_count"]
+
+

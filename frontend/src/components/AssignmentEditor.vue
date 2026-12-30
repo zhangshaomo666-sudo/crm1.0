@@ -2,14 +2,17 @@
 import { computed, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { identityLabel, userName } from '../lib/format'
+import { roleAllows, useProduct } from '../lib/product'
 
 const props = defineProps({ customer: Object, actor: Object, users: Array, departments: Array, saving: Boolean })
 const emit = defineEmits(['submit'])
 const editing = ref(false)
 const owner = ref('')
 const collaborators = ref([])
+const product = useProduct()
+const withCollaborators = computed(() => product.value.features.enable_collaborators)
 const allowed = computed(() => Boolean(props.customer?.permissions?.can_assign))
-const candidates = computed(() => (props.users || []).filter(user => ['ai_expert', 'company_leader'].includes(user.role)))
+const candidates = computed(() => (props.users || []).filter(user => roleAllows(user, 'create')))
 const collaboratorOptions = computed(() => (props.users || []).filter(user => user.user_id !== owner.value))
 const name = id => userName(props.users, id)
 const dirty = computed(() => owner.value !== props.customer?.owner_id || [...collaborators.value].sort().join(',') !== [...(props.customer?.collaborator_ids || [])].sort().join(','))
@@ -21,19 +24,21 @@ watch(() => props.customer, customer => {
 watch(owner, value => { collaborators.value = collaborators.value.filter(id => id !== value) })
 function submit() {
   if (!allowed.value || props.saving || !owner.value) return
-  emit('submit', { owner_id: owner.value, collaborator_ids: collaborators.value.filter(id => id !== owner.value) })
+  const payload = { owner_id: owner.value }
+  if (withCollaborators.value) payload.collaborator_ids = collaborators.value.filter(id => id !== owner.value)
+  emit('submit', payload)
 }
 </script>
 
 <template>
   <section class="assignment-section">
-    <div class="assignment-heading"><h3>负责人 / 协作人</h3><button class="btn assignment-toggle" :disabled="!allowed || saving" :title="allowed ? '配置负责人及协作人' : '只读'" @click="editing = !editing"><Icon :name="allowed ? 'users' : 'lock'" :size="15"/>{{ editing ? '收起配置' : allowed ? '配置人员' : '只读' }}</button></div>
+    <div class="assignment-heading"><h3>{{ withCollaborators ? '负责人 / 协作人' : '负责人' }}</h3><button class="btn assignment-toggle" :disabled="!allowed || saving" :title="allowed ? '配置人员' : '只读'" @click="editing = !editing"><Icon :name="allowed ? 'users' : 'lock'" :size="15"/>{{ editing ? '收起配置' : allowed ? '配置人员' : '只读' }}</button></div>
     <form v-if="editing && allowed" class="assignment-form" @submit.prevent="submit">
       <fieldset :disabled="saving"><div class="field"><label for="assignment-owner">客户负责人</label><select id="assignment-owner" v-model="owner" required><option v-if="owner && !candidates.some(user => user.user_id === owner)" :value="owner" disabled>{{ name(owner) }}（请选择业务负责人）</option><option v-for="user in candidates" :key="user.user_id" :value="user.user_id">{{ identityLabel(user) }}</option></select></div>
-      <div class="field"><span class="assignment-label">协作人</span><div class="collaborator-options"><label v-for="user in collaboratorOptions" :key="user.user_id"><input v-model="collaborators" type="checkbox" :value="user.user_id"/>{{ identityLabel(user) }}</label><span v-if="!collaboratorOptions.length" class="muted">暂无可选协作人</span></div></div></fieldset>
+      <div v-if="withCollaborators" class="field"><span class="assignment-label">协作人</span><div class="collaborator-options"><label v-for="user in collaboratorOptions" :key="user.user_id"><input v-model="collaborators" type="checkbox" :value="user.user_id"/>{{ identityLabel(user) }}</label><span v-if="!collaboratorOptions.length" class="muted">暂无可选协作人</span></div></div></fieldset>
       <div class="assignment-actions"><button class="btn btn-secondary" type="button" :disabled="saving" @click="editing = false">取消</button><button class="btn btn-primary" :disabled="saving || !dirty">{{ saving ? '保存中…' : '保存分配' }}</button></div>
     </form>
-    <dl v-else class="assignment-read"><div><dt>负责人</dt><dd>{{ name(customer?.owner_id) }}</dd></div><div><dt>协作人</dt><dd>{{ customer?.collaborator_ids?.map(name).join('、') || '未配置' }}</dd></div></dl>
+    <dl v-else class="assignment-read"><div><dt>负责人</dt><dd>{{ name(customer?.owner_id) }}</dd></div><div v-if="withCollaborators"><dt>协作人</dt><dd>{{ customer?.collaborator_ids?.map(name).join('、') || '未配置' }}</dd></div></dl>
   </section>
 </template>
 

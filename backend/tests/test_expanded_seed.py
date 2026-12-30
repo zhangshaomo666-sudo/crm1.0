@@ -64,7 +64,7 @@ def test_expanded_seed_exact_counts_distribution_and_masked_uniqueness(db):
     assert all(BASE_DATE - timedelta(days=60) <= log.followup_date.date() <= BASE_DATE for log in logs)
     assert 25 <= sum(log.followup_date.date() >= BASE_DATE - timedelta(days=7) for log in logs) <= 35
     assert sum(row.need_support for row in customers) == 20
-    assert sum(row.next_followup_at < BASE_DATE and row.stage.value not in {"FDE交付", "搁置"} for row in customers) == 22
+    assert sum(row.next_followup_at < BASE_DATE and row.stage not in {"FDE交付", "搁置"} for row in customers) == 22
 
 
 def test_anchor_ids_roles_and_relationships_preserved(db):

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { STAGES, PRIORITIES, TYPES, CHANNELS, DELIVERY_STATUSES, HIGH_PRIORITY_TAGS, formatAmount, formatDateTime, displayName, identityLabel } from '../lib/format.js'
+import { displayName, formatAmount, formatDateTime, identityLabel } from '../lib/format.js'
+import { dictionary, formatDecimalWithCommas, roleAllows, scaleDecimal, stageOptions, stageStatuses, useProduct } from '../lib/product'
 import Icon from './Icon.vue'
 import MultiSelect from './MultiSelect.vue'
 
@@ -25,41 +26,96 @@ const pendingPayload = ref(null)
 let duplicateTimer, duplicateController, duplicateVersion = 0, mounted = true
 const prefix = computed(() => `customer-${props.mode}`)
 const isCreate = computed(() => props.mode === 'create')
-const allowAmount = computed(() => ['company_leader', 'ai_expert'].includes(props.actor?.role))
-const chooseOwner = computed(() => isCreate.value && props.actor?.role === 'company_leader')
-const owners = computed(() => props.users.filter(user => user.is_active !== false
-  && ['company_leader', 'ai_expert'].includes(user.role)))
-const supportUsers = computed(() => props.users.filter(user => user.is_active !== false && user.role === 'ai_generalist'))
+const product = useProduct()
+const features = computed(() => product.value.features)
+const entity = computed(() => product.value.branding.entity_label)
+const stages = computed(() => stageOptions(product.value))
+const types = computed(() => dictionary(product.value, 'customer_type'))
+const priorities = computed(() => dictionary(product.value, 'priority'))
+const channels = computed(() => dictionary(product.value, 'source_channel'))
+const tags = computed(() => dictionary(product.value, 'high_priority_tag'))
+const disabledCustomerType = computed(() => form.customer_type && !types.value.some(item => item.name === form.customer_type) ? form.customer_type : '')
+const disabledPriority = computed(() => form.priority && !priorities.value.some(item => item.name === form.priority) ? form.priority : '')
+const disabledChannel = computed(() => form.source_channel && !channels.value.some(item => item.name === form.source_channel) ? form.source_channel : '')
+const tagSelectOptions = computed(() => {
+  const enabledNames = new Set(tags.value.map(tag => tag.name))
+  const list = tags.value.map(tag => ({ value: tag.name, label: tag.name }))
+  for (const selected of form.high_priority_tags || []) {
+    if (!enabledNames.has(selected)) {
+      list.push({ value: selected, label: `${selected}（已停用）` })
+    }
+  }
+  return list
+})
+const linkage = computed(() => product.value.rules.high_priority_linkage)
+const highPriority = computed(() => priorities.value.find(item => item.code === linkage.value.priority_code)?.name)
+const customTag = computed(() => linkage.value.allow_custom_note ? (tags.value.find(item => item.code === linkage.value.custom_tag_code)?.name || '') : '')
+const customTagSelected = computed(() => Boolean(customTag.value) && form.high_priority_tags.includes(customTag.value))
+const subStatuses = computed(() => stageStatuses(product.value, form.stage))
+const fieldPolicy = computed(() => form.owner_id === props.actor?.user_id
+  ? product.value.role?.own_field_policy : product.value.role?.other_field_policy)
+const allowAmount = computed(() => fieldPolicy.value?.finance === 'plain')
+const allowNotes = computed(() => fieldPolicy.value?.notes === 'plain')
+const allowContact = computed(() => fieldPolicy.value?.contact === 'plain')
+const extraFields = computed(() => product.value.custom_fields.filter(field => field.field_group === 'public' || fieldPolicy.value?.[field.field_group] === 'plain'))
+const amountUnit = computed(() => product.value.branding.amount_unit)
+const multiplier = computed(() => product.value.branding.display_amount_multiplier ?? 1)
+const displayValue = value => {
+  if (value == null || value === '' || value === '••••') return ''
+  const scaled = scaleDecimal(value, multiplier.value, { decimals: 2 })
+  return scaled === null ? '' : scaled.replace(/\.00$/, '')
+}
+const storedValue = value => scaleDecimal(value === '' || value == null ? '0' : value, multiplier.value, { divide: true, decimals: 2 }) ?? '0.00'
+const chooseOwner = computed(() => isCreate.value && props.actor?.permissions?.can_assign_customer)
+const owners = computed(() => props.users.filter(user => roleAllows(user, 'create')))
+const supportUsers = computed(() => props.users.filter(user => roleAllows(user, 'support_assignee')))
 const ownerName = computed(() => {
   const user = props.users.find(user => user.user_id === form.owner_id) || props.actor
   return user ? identityLabel(user) : '--'
 })
 const clearedPriority = ref(false)
-const hasContractStage = computed(() => ['签署协议', 'FDE交付'].includes(form.stage))
-const pendingAmount = computed(() => {
-  const contract = form.contract_amount === '' ? form.estimated_amount : form.contract_amount
-  const contractCents = Math.round(Number(contract) * 100)
-  const receivedCents = Math.round(Number(form.received_amount) * 100)
-  return Math.max(0, contractCents - receivedCents) / 100
+const hasContractStage = computed(() => {
+  const stage = stages.value.find(item => item.name === form.stage)
+  return stage?.is_won || (stage?.is_paused && props.initial?.signed_at && product.value.rules.payment.count_paused_in_won_amount)
 })
+const pendingAmount = computed(() => {
+  const contract = form.contract_amount === '' && product.value.rules.payment.fallback_to_estimated_amount
+    ? form.estimated_amount : form.contract_amount
+  const contractStored = storedValue(contract)
+  const receivedStored = storedValue(form.received_amount)
+  const toCents = text => BigInt(text.replace('.', ''))
+  const diffCents = toCents(contractStored) - toCents(receivedStored)
+  const clamped = diffCents > 0n ? diffCents : 0n
+  const storedDiff = `${(clamped / 100n).toString()}.${(clamped % 100n).toString().padStart(2, '0')}`
+  const displayed = scaleDecimal(storedDiff, multiplier.value, { decimals: 2 })
+  return displayed ? formatDecimalWithCommas(displayed) : '0.00'
+})
+
+function shanghaiToday() {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date()).map(({ type, value }) => [type, value]))
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
 
 function resetForm() {
   const record = props.initial || {}
   Object.assign(form, {
     customer_name: record.customer_name || '',
-    customer_type: record.customer_type || 'B端',
+    customer_type: record.customer_type || (types.value.find(item => item.code === 'business') || types.value[0]).name,
     contact_name: record.contact_name || '',
     contact_info: record.contact_info || '',
-    source_channel: record.source_channel || '推荐',
-    stage: record.stage || '初次接触',
-    priority: record.priority || '中',
-    estimated_amount: record.estimated_amount ?? '',
-    contract_amount: record.contract_amount ?? '',
-    received_amount: record.received_amount ?? '0',
+    source_channel: record.source_channel || (channels.value.find(item => item.code === 'referral') || channels.value[0]).name,
+    stage: record.stage || stages.value.find(item => item.is_default).name,
+    priority: record.priority || (priorities.value.find(item => item.code === 'medium') || priorities.value[0]).name,
+    estimated_amount: displayValue(record.estimated_amount),
+    contract_amount: displayValue(record.contract_amount),
+    received_amount: displayValue(record.received_amount ?? 0),
+    extra_fields: { ...record.extra_fields },
     delivery_status: record.delivery_status || '',
-    high_priority_tags: [...(record.high_priority_tags || [])],
-    high_priority_note: record.high_priority_note || '',
-    start_date: record.start_date || new Date().toISOString().slice(0, 10),
+    high_priority_tags: (record.priority || '') === highPriority.value ? [...(record.high_priority_tags || [])] : [],
+    high_priority_note: (record.priority || '') === highPriority.value ? (record.high_priority_note || '') : '',
+    start_date: record.start_date || shanghaiToday(),
     last_followup_at: '',
     owner_id: record.owner_id || props.actor?.user_id || '',
     next_followup_at: record.next_followup_at || '',
@@ -74,17 +130,24 @@ function resetForm() {
 }
 
 watch(() => [props.initial, props.mode, props.actor?.user_id], resetForm, { immediate: true })
-watch(() => form.priority, (value, previous) => {
-  if (value === '高') clearedPriority.value = false
-  else if (previous === '高' && (form.high_priority_tags.length || form.high_priority_note)) {
-    form.high_priority_tags = []; form.high_priority_note = ''; clearedPriority.value = true
+watch(() => form.priority, value => {
+  if (value === highPriority.value) {
+    clearedPriority.value = false
+    return
+  }
+  if (form.high_priority_tags.length || form.high_priority_note) {
+    form.high_priority_tags = []
+    form.high_priority_note = ''
+    clearedPriority.value = true
   }
 })
-watch(() => form.high_priority_tags.includes('自定义'), selected => {
-  if (!selected) form.high_priority_note = ''
+watch(customTagSelected, selected => {
+  if (!selected && form.high_priority_note) form.high_priority_note = ''
 })
-watch(() => form.stage, stage => {
-  form.delivery_status = stage === 'FDE交付' ? form.delivery_status || DELIVERY_STATUSES[0] : ''
+watch(() => form.stage, () => {
+  if (!subStatuses.value.some(item => item.name === form.delivery_status)) {
+    form.delivery_status = subStatuses.value.find(item => item.is_default)?.name || ''
+  }
 })
 
 const duplicateFieldsChanged = computed(() => isCreate.value || form.customer_name?.trim() !== props.initial?.customer_name?.trim() || form.contact_info?.trim() !== props.initial?.contact_info?.trim())
@@ -130,32 +193,43 @@ onBeforeUnmount(() => { mounted = false; clearTimeout(duplicateTimer); duplicate
 async function submit() {
   if (props.saving || validatingSubmit.value || pendingPayload.value) return
   validation.message = ''
-  if (!form.customer_name.trim() || !form.contact_name.trim() || !form.contact_info.trim()) {
+  if (!form.customer_name.trim() || ((isCreate.value || allowContact.value) && (!form.contact_name.trim() || !form.contact_info.trim()))) {
     validation.message = '请填写客户名称、联系人及联系方式。'
     return
   }
-  if (form.need_support && (!form.support_assignee_id || !form.support_detail.trim())) {
+  if (allowNotes.value && form.need_support && (!form.support_assignee_id || !form.support_detail.trim())) {
     validation.message = '请选择支持人员，并填写支持事项。'
     return
   }
   const payload = {
     customer_name: form.customer_name.trim(),
     customer_type: form.customer_type,
-    contact_name: form.contact_name.trim(),
-    contact_info: form.contact_info.trim(),
     source_channel: form.source_channel,
     stage: form.stage,
     priority: form.priority,
-    high_priority_tags: form.high_priority_tags,
-    high_priority_note: form.high_priority_tags.includes('自定义') ? form.high_priority_note.trim() || null : null,
-    delivery_status: form.stage === 'FDE交付' ? form.delivery_status : null,
     start_date: form.start_date,
     next_followup_at: form.next_followup_at || null,
-    need_support: form.need_support,
-    support_detail: form.need_support ? form.support_detail.trim() : null,
-    support_assignee_id: form.need_support ? form.support_assignee_id : null,
-    remark: form.remark.trim() || null,
   }
+  if (isCreate.value || allowContact.value) {
+    payload.contact_name = form.contact_name.trim()
+    payload.contact_info = form.contact_info.trim()
+  }
+  if (features.value.enable_high_priority_tags) {
+    const isHigh = form.priority === highPriority.value
+    payload.high_priority_tags = isHigh ? form.high_priority_tags : []
+    if (allowNotes.value) payload.high_priority_note = isHigh && customTagSelected.value ? (form.high_priority_note.trim() || null) : null
+  }
+  if (features.value.enable_sub_statuses) payload.delivery_status = subStatuses.value.length ? form.delivery_status : null
+  if (allowNotes.value) {
+    payload.need_support = form.need_support
+    payload.support_detail = form.need_support ? form.support_detail.trim() : null
+    payload.support_assignee_id = form.need_support ? form.support_assignee_id : null
+    payload.remark = form.remark.trim() || null
+  }
+  const extras = Object.fromEntries(extraFields.value.filter(field => Object.hasOwn(form.extra_fields, field.code)).map(
+    field => [field.code, form.extra_fields[field.code] === '' ? null : form.extra_fields[field.code]],
+  ))
+  if (Object.keys(extras).length) payload.extra_fields = extras
   if (isCreate.value) payload.owner_id = form.owner_id || props.actor?.user_id
   if (isCreate.value && form.last_followup_at) payload.last_followup_at = form.last_followup_at + '+08:00'
   if (allowAmount.value) {
@@ -163,9 +237,9 @@ async function submit() {
       validation.message = '预计金额需大于 0，未确定时请留空。'
       return
     }
-    payload.estimated_amount = form.estimated_amount === '' ? null : String(form.estimated_amount)
-    payload.contract_amount = form.contract_amount === '' ? null : String(form.contract_amount)
-    payload.received_amount = String(form.received_amount === '' ? 0 : form.received_amount)
+    payload.estimated_amount = form.estimated_amount === '' ? null : storedValue(form.estimated_amount)
+    payload.contract_amount = form.contract_amount === '' ? null : storedValue(form.contract_amount)
+    if (features.value.enable_payment_tracking) payload.received_amount = storedValue(form.received_amount)
   }
   validatingSubmit.value = true
   try {
@@ -191,22 +265,28 @@ function confirmDuplicate() {
       <div class="form-section-label"><span></span>基本资料</div>
       <div class="form-grid">
         <div class="field span-2">
-          <label :for="`${prefix}-name`">客户名称 <span class="required">*</span></label>
+          <label :for="`${prefix}-name`">{{ entity }}名称 <span class="required">*</span></label>
           <input :id="`${prefix}-name`" v-model="form.customer_name" maxlength="200" required placeholder="公司、机构或个人名称" autocomplete="organization" />
         </div>
         <div class="field">
-          <label :for="`${prefix}-type`">客户类型</label>
-          <select :id="`${prefix}-type`" v-model="form.customer_type"><option v-for="type in TYPES" :key="type">{{ type }}</option></select>
+          <label :for="`${prefix}-type`">{{ entity }}类型</label>
+          <select :id="`${prefix}-type`" v-model="form.customer_type">
+            <option v-if="disabledCustomerType" :value="disabledCustomerType" disabled>{{ disabledCustomerType }}（已停用）</option>
+            <option v-for="type in types" :key="type.code" :value="type.name">{{ type.name }}</option>
+          </select>
         </div>
         <div class="field">
           <label :for="`${prefix}-source`">获得渠道</label>
-          <select :id="`${prefix}-source`" v-model="form.source_channel"><option v-for="source in CHANNELS" :key="source">{{ source }}</option></select>
+          <select :id="`${prefix}-source`" v-model="form.source_channel">
+            <option v-if="disabledChannel" :value="disabledChannel" disabled>{{ disabledChannel }}（已停用）</option>
+            <option v-for="source in channels" :key="source.code" :value="source.name">{{ source.name }}</option>
+          </select>
         </div>
-        <div class="field">
+        <div v-if="isCreate || allowContact" class="field">
           <label :for="`${prefix}-contact`">联系人 <span class="required">*</span></label>
           <input :id="`${prefix}-contact`" v-model="form.contact_name" maxlength="100" required placeholder="姓名 / 职务" autocomplete="name" />
         </div>
-        <div class="field">
+        <div v-if="isCreate || allowContact" class="field">
           <label :for="`${prefix}-phone`">联系方式 <span class="required">*</span></label>
           <input :id="`${prefix}-phone`" v-model="form.contact_info" maxlength="200" required placeholder="电话、微信或邮箱" autocomplete="off" />
         </div>
@@ -235,50 +315,64 @@ function confirmDuplicate() {
       <div class="form-section-label second-section"><span></span>商机进展</div>
       <div class="form-grid">
         <div class="field">
-          <label :for="`${prefix}-stage`">客户阶段</label>
-          <select :id="`${prefix}-stage`" v-model="form.stage"><option v-for="stage in STAGES" :key="stage">{{ stage }}</option></select>
+          <label :for="`${prefix}-stage`">{{ entity }}阶段</label>
+          <select :id="`${prefix}-stage`" v-model="form.stage"><option v-for="stage in stages" :key="stage.code">{{ stage.name }}</option></select>
         </div>
         <div class="field">
           <label :for="`${prefix}-priority`">优先级</label>
-          <select :id="`${prefix}-priority`" v-model="form.priority"><option v-for="priority in PRIORITIES" :key="priority" :value="priority">{{ priority }}优先级</option></select>
+          <select :id="`${prefix}-priority`" v-model="form.priority">
+            <option v-if="disabledPriority" :value="disabledPriority" disabled>{{ disabledPriority }}（已停用）</option>
+            <option v-for="priority in priorities" :key="priority.code" :value="priority.name">{{ priority.name }}</option>
+          </select>
         </div>
-        <div v-if="form.stage === 'FDE交付'" class="field">
+        <div v-if="features.enable_sub_statuses && subStatuses.length" class="field">
           <label :for="`${prefix}-delivery`">交付状态</label>
-          <select :id="`${prefix}-delivery`" v-model="form.delivery_status"><option v-for="status in DELIVERY_STATUSES" :key="status">{{ status }}</option></select>
+          <select :id="`${prefix}-delivery`" v-model="form.delivery_status"><option v-for="status in subStatuses" :key="status.code">{{ status.name }}</option></select>
         </div>
-        <div v-if="form.priority === '高'" class="field span-2">
+        <div v-if="features.enable_high_priority_tags && form.priority === highPriority" class="field span-2">
           <label>高优标签</label>
-          <MultiSelect v-model="form.high_priority_tags" placeholder="高优标签" :options="HIGH_PRIORITY_TAGS" close-on-option="自定义"/>
-          <div v-if="form.high_priority_tags.includes('自定义')" class="field custom-priority">
+          <MultiSelect v-model="form.high_priority_tags" placeholder="高优标签" :options="tagSelectOptions" :close-on-option="customTag || undefined"/>
+          <div v-if="allowNotes && customTagSelected" class="field custom-priority">
             <label :for="`${prefix}-priority-note`">自定义标签内容</label>
             <input :id="`${prefix}-priority-note`" v-model="form.high_priority_note" type="text" maxlength="2000"/>
           </div>
         </div>
         <p v-if="clearedPriority" class="span-2" role="status">已清空高优标签和备注</p>
         <div v-if="allowAmount" class="field">
-          <label :for="`${prefix}-amount`">预计金额（万元）</label>
-          <input :id="`${prefix}-amount`" v-model="form.estimated_amount" type="number" min="0.01" step="0.01" max="999999999999.99" placeholder="未确定可留空" />
+          <label :for="`${prefix}-amount`">预计金额（{{ amountUnit }}）</label>
+          <input :id="`${prefix}-amount`" v-model="form.estimated_amount" type="number" :min="multiplier / 100" :step="multiplier / 100" :max="999999999999.99 * multiplier" placeholder="未确定可留空" />
         </div>
         <template v-if="allowAmount">
-          <div class="field"><label :for="`${prefix}-contract`">签约金额（万元）</label><input :id="`${prefix}-contract`" v-model="form.contract_amount" type="number" min="0.01" step="0.01" max="999999999999.99"/></div>
-          <div class="field"><label :for="`${prefix}-received`">已回款金额（万元）</label><input :id="`${prefix}-received`" v-model="form.received_amount" type="number" min="0" step="0.01" max="999999999999.99"/></div>
-          <div v-if="hasContractStage" class="field">
-            <label :for="`${prefix}-pending`">待回款金额（万元）</label>
-            <input :id="`${prefix}-pending`" class="readonly-input" :value="formatAmount(pendingAmount)" readonly/>
+          <div class="field"><label :for="`${prefix}-contract`">签约金额（{{ amountUnit }}）</label><input :id="`${prefix}-contract`" v-model="form.contract_amount" type="number" :min="multiplier / 100" :step="multiplier / 100" :max="999999999999.99 * multiplier"/></div>
+          <div v-if="features.enable_payment_tracking" class="field"><label :for="`${prefix}-received`">已回款金额（{{ amountUnit }}）</label><input :id="`${prefix}-received`" v-model="form.received_amount" type="number" min="0" :step="multiplier / 100" :max="999999999999.99 * multiplier"/></div>
+          <div v-if="features.enable_payment_tracking && hasContractStage" class="field">
+            <label :for="`${prefix}-pending`">待回款金额（{{ amountUnit }}）</label>
+            <input :id="`${prefix}-pending`" class="readonly-input" :value="pendingAmount" readonly/>
           </div>
           <div v-if="initial?.signed_at" class="field"><label :for="`${prefix}-signed`">签约时间</label><input :id="`${prefix}-signed`" :value="formatDateTime(initial.signed_at)" readonly/></div>
         </template>
+        <div v-for="field in extraFields" :key="field.code" class="field">
+          <label :for="`${prefix}-extra-${field.code}`">{{ field.name }}</label>
+          <select v-if="field.type === 'select' || field.type === 'boolean'" :id="`${prefix}-extra-${field.code}`"
+                  v-model="form.extra_fields[field.code]" :required="field.required && isCreate">
+            <option value="">请选择</option>
+            <template v-if="field.type === 'boolean'"><option :value="true">是</option><option :value="false">否</option></template>
+            <option v-for="option in field.options" :key="option">{{ option }}</option>
+          </select>
+          <input v-else :id="`${prefix}-extra-${field.code}`" v-model="form.extra_fields[field.code]"
+                 :type="field.type" :required="field.required && isCreate" :step="field.type === 'number' ? 'any' : undefined" maxlength="2000"/>
+        </div>
         <div class="field" :class="{ 'span-2': !allowAmount }">
           <label :for="`${prefix}-next`">下次跟进</label>
           <input :id="`${prefix}-next`" v-model="form.next_followup_at" type="date" />
         </div>
-        <div class="field span-2">
+        <div v-if="allowNotes" class="field span-2">
           <label :for="`${prefix}-remark`">备注</label>
           <textarea :id="`${prefix}-remark`" v-model="form.remark" rows="2" maxlength="5000" placeholder="长期注意事项（选填）"></textarea>
         </div>
       </div>
 
-      <section class="support-fields" :class="{ active: form.need_support }">
+      <section v-if="allowNotes" class="support-fields" :class="{ active: form.need_support }">
         <label class="support-toggle" :for="`${prefix}-support`">
           <input :id="`${prefix}-support`" v-model="form.need_support" type="checkbox" />
           <Icon name="support" :size="18" />
@@ -309,7 +403,7 @@ function confirmDuplicate() {
     <p v-if="validation.message || duplicateError || error" class="form-alert" role="alert"><Icon name="alert" :size="17" />{{ validation.message || duplicateError || error }}</p>
     <div class="form-actions">
       <button type="button" class="btn btn-secondary" :disabled="saving || validatingSubmit" @click="emit('cancel')">取消</button>
-      <button type="submit" class="btn btn-primary" :disabled="saving || validatingSubmit || Boolean(pendingPayload)"><Icon :name="saving || validatingSubmit ? 'refresh' : 'check'" :size="17" />{{ saving ? '保存中…' : validatingSubmit ? '校验中…' : (isCreate ? '创建客户' : '保存修改') }}</button>
+      <button type="submit" class="btn btn-primary" :disabled="saving || validatingSubmit || Boolean(pendingPayload)"><Icon :name="saving || validatingSubmit ? 'refresh' : 'check'" :size="17" />{{ saving ? '保存中…' : validatingSubmit ? '校验中…' : (isCreate ? '创建' + entity : '保存修改') }}</button>
     </div>
   </form>
 </template>

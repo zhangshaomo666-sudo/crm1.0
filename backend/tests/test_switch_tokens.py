@@ -45,6 +45,12 @@ def ai(user, token=None):
     return headers
 
 
+def test_template_metadata_uses_the_existing_strict_ai_identity(strict_client):
+    assert strict_client.get("/api/meta/schema", headers=ai("ceo")).status_code == 403
+    default = strict_client.get("/api/meta/schema", headers=ai("sales_a"))
+    assert default.status_code == 200 and default.json()["role"]["code"] == "ai_expert"
+
+
 def issue(client, target, **kwargs):
     response = client.post(TOKEN_PATH, headers=PIN_HEADERS, json={
         "target_user_id": target, "reason": "测试授权", **kwargs,

@@ -20,20 +20,15 @@ from sqlalchemy import (
     String,
     Table,
     Text,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from backend.core.clock import utc_now
+from backend.core.clock import business_today, utc_now
 from backend.core.database import Base
 from backend.models.enums import (
-    CustomerStage,
-    CustomerType,
-    DeliveryStatus,
     FollowupMethod,
     FollowupResult,
-    Priority,
-    Role,
-    SourceChannel,
 )
 
 
@@ -91,7 +86,7 @@ class User(Base):
     user_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(100))
     job_title: Mapped[str] = mapped_column(String(100))
-    role: Mapped[Role] = mapped_column(enum_type(Role, "user_role"), index=True)
+    role: Mapped[str] = mapped_column(String(64), index=True)
     department_id: Mapped[str] = mapped_column(
         ForeignKey("departments.department_id"), index=True
     )
@@ -120,27 +115,21 @@ class Customer(Base):
 
     customer_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     customer_name: Mapped[str] = mapped_column(String(200), index=True)
-    customer_type: Mapped[CustomerType] = mapped_column(
-        enum_type(CustomerType, "customer_type"), index=True
-    )
+    customer_type: Mapped[str] = mapped_column(String(100), index=True)
     contact_name: Mapped[str] = mapped_column(String(100))
     contact_info: Mapped[str] = mapped_column(String(200))
-    start_date: Mapped[date] = mapped_column(Date, default=lambda: utc_now().date())
+    start_date: Mapped[date] = mapped_column(Date, default=business_today)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.user_id"), index=True)
     created_by_id: Mapped[str] = mapped_column(ForeignKey("users.user_id"), index=True)
     department_id: Mapped[str] = mapped_column(
         ForeignKey("departments.department_id"), index=True
     )
-    source_channel: Mapped[SourceChannel] = mapped_column(
-        enum_type(SourceChannel, "source_channel"), index=True
-    )
-    stage: Mapped[CustomerStage] = mapped_column(
-        enum_type(CustomerStage, "customer_stage"), index=True
-    )
-    priority: Mapped[Priority] = mapped_column(enum_type(Priority, "customer_priority"))
+    source_channel: Mapped[str] = mapped_column(String(100), index=True)
+    stage: Mapped[str] = mapped_column(String(100), index=True)
+    priority: Mapped[str] = mapped_column(String(100))
     estimated_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
-    delivery_status: Mapped[DeliveryStatus | None] = mapped_column(enum_type(DeliveryStatus, "delivery_status"))
+    delivery_status: Mapped[str | None] = mapped_column(String(100))
     high_priority_tags: Mapped[list[str]] = mapped_column(JSON, default=list)
     high_priority_note: Mapped[str | None] = mapped_column(Text)
     contract_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
@@ -152,6 +141,7 @@ class Customer(Base):
     last_followup_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     next_followup_at: Mapped[date | None] = mapped_column(Date, index=True)
     remark: Mapped[str | None] = mapped_column(Text)
+    extra_fields: Mapped[dict] = mapped_column(JSON, default=dict, server_default=text("'{}'"))
 
     owner: Mapped[User] = relationship(foreign_keys=[owner_id])
     created_by: Mapped[User] = relationship(foreign_keys=[created_by_id])

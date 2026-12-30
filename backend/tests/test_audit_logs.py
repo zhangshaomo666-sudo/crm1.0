@@ -141,7 +141,7 @@ def test_ai_followup_updates_master_and_records_source(client, db, auth):
     assert response.json()["operator_id"] == "sales_a"
     db.refresh(customer)
     assert customer.last_followup_at > before_time
-    assert customer.stage.value == "解决方案"
+    assert customer.stage == "解决方案"
     assert customer.next_followup_at.isoformat() == next_date
     entry = db.scalar(select(AuditLog).where(AuditLog.id.not_like("audit-demo-%")))
     assert entry is not None and entry.source == "ai_skill"

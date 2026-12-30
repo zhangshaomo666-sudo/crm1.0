@@ -1,7 +1,40 @@
-# 企业客户管理 v2
+# 企业客户管理 v3
 
 FastAPI + SQLite + Vue 3 + ECharts。包含客户档案、跟进时间轴、部门与角色权限、
 查重提醒、CSV 导出、字段级审计、负责人/协作配置，以及 MCP / HTTP Skill。
+
+## 行业模板
+
+全新库和升级到 v3 的现有库默认加载 [AI 解决方案](templates/ai_solution.yaml)，保留 FDE 交付池、七阶段与原账号。
+[通用 B2B](templates/general_b2b.yaml) 使用已成交客户池，无 FDE 子状态，启用部门隔离，关闭导出，并提供「招标编号」自定义字段示例。
+
+`app_settings` 保存当前模板、品牌、开关、规则、看板、自定义字段定义和 AI 红线。`crm_pools`、`crm_stages`、`crm_dict_items` 和 `role_policies` 保存有序词汇和权限策略。客户自定义值放在 `customers.extra_fields`，仅返回当前模板定义且角色可见的字段。
+
+每个阶段有稳定代码。现有 API 继续接受并返回业务名称，也接受模板代码作为查询或写入输入。切换模板时同代码的名称自动迁移，仍有客户的被移除阶段必须显式映射。历史跟进、支付、审计和令牌记录保留。金额 API 与 CSV 沿用万元，模板可将界面金额换算为元。
+
+在切换模板前停止后端及其他数据库写入进程。以下以已存在的演示 SQLite 文件为例。省略 `--database-url` 时，脚本使用服务现有的数据库配置。
+
+```powershell
+# 只在临时副本预检，原库不写入
+.\.venv\Scripts\python.exe scripts/apply_template.py --file templates/general_b2b.yaml --dry-run --stage-map '{"delivery":"signed"}'
+# 正式应用并生成同目录、带时间戳的 SQLite 备份
+.\.venv\Scripts\python.exe scripts/apply_template.py --file templates/general_b2b.yaml --stage-map '{"delivery":"signed"}'
+# 切回默认；通用模板中若已有流失客户，显式将其迁入搁置
+.\.venv\Scripts\python.exe scripts/apply_template.py --file templates/ai_solution.yaml --stage-map '{"lost":"paused"}'
+# JSON 也可作为模板，指定目标库并预检
+.\.venv\Scripts\python.exe scripts/apply_template.py --file ./my-template.json --database-url sqlite:///data/crm.db --dry-run
+```
+
+切换后重启后端并刷新页面。以上往返映射会合并原阶段，若需精确回到切换前的阶段分配，可在停服后恢复脚本创建的数据库备份。模板只接收业务配置，账号、凭据和连接信息在模板之外管理。
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/meta/config` | 前端的品牌、板块、阶段、字典、功能开关、自定义字段和当前角色策略 |
+| `GET /api/meta/schema` | AI 使用的精简结构，沿用同一身份校验 |
+| `GET /api/dashboard/summary` | 成交与流失计数、预计和成交金额，启用回款后另有已回款、待回款和回款率 |
+| `GET /api/dashboard/growth-trends` | 按模板启用的周、月、季、年粒度查询 |
+
+跨机 Skill 可先执行 `python scripts/crm_query.py meta-schema`，读取当前模板的代码、名称、单位和权限。身份切换仍由短时令牌验证，AI 分派和物理删除仍被禁止。
 
 ## 快速启动
 
